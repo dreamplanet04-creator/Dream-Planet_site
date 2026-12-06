@@ -6,6 +6,7 @@ import { business, destinations, experiences } from "@/lib/data";
 import { img } from "@/lib/images";
 import { fireConfettiFireworks } from "@/lib/confetti";
 import { Logo } from "./Logo";
+import { AuthButton } from "./AuthButton";
 
 type MenuKey = "destinations" | "holidays" | null;
 
@@ -23,15 +24,15 @@ export function Header() {
   const overHero = !scrolled && !open;
   const light = overHero;
 
-  const linkCls = `group relative px-1 py-2 text-sm font-medium transition-colors ${light ? "text-ink-foreground" : "text-foreground"}`;
+  const linkCls = `group relative whitespace-nowrap px-1 py-2 text-sm font-medium transition-colors ${light ? "text-ink-foreground" : "text-foreground"}`;
   const underline = <span className="absolute inset-x-1 -bottom-0.5 h-px origin-left scale-x-0 bg-primary transition-transform duration-500 group-hover:scale-x-100" />;
 
   return (
     <header className="fixed inset-x-0 top-0 z-50" onMouseLeave={() => setOpen(null)}>
       <div className={`transition-all duration-500 ${overHero ? "bg-transparent py-5" : "border-b border-border/60 bg-background/85 py-3 backdrop-blur-xl"}`}>
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-5 lg:px-8">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 lg:px-8 xl:gap-6">
           <Logo light={light} />
-          <nav className="hidden items-center gap-6 lg:flex" aria-label="Main">
+          <nav className="hidden items-center gap-6 xl:flex" aria-label="Main">
             <Link to="/" className={linkCls}>Explore{underline}</Link>
             <button className={`${linkCls} flex items-center gap-1`} onMouseEnter={() => setOpen("destinations")} onClick={() => setOpen(open === "destinations" ? null : "destinations")} aria-expanded={open === "destinations"}>
               Destinations <ChevronDown className="h-3.5 w-3.5" />{underline}
@@ -44,13 +45,14 @@ export function Header() {
             <Link to="/contact" className={linkCls} onMouseEnter={() => setOpen(null)}>Contact{underline}</Link>
           </nav>
           <div className="flex items-center gap-3">
-            <a href={`tel:${business.phones[0]}`} className={`hidden items-center gap-2 text-sm xl:flex ${light ? "text-ink-foreground" : "text-foreground"}`}>
-              <Phone className="h-4 w-4 text-primary" /> {business.phones[0]}
+            <a href={`tel:${business.phones[0]}`} className={`hidden items-center gap-2 whitespace-nowrap text-sm 2xl:flex ${light ? "text-ink-foreground" : "text-foreground"}`}>
+              <Phone className="h-4 w-4 shrink-0 text-primary" /> {business.phones[0]}
             </a>
-            <Link to="/plan" onClick={fireConfettiFireworks} className="hidden rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/30 transition-transform hover:-translate-y-0.5 sm:inline-flex">
+            <AuthButton light={light} />
+            <Link to="/plan" onClick={fireConfettiFireworks} className="hidden shrink-0 whitespace-nowrap rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/30 transition-transform hover:-translate-y-0.5 sm:inline-flex">
               Plan Your Trip
             </Link>
-            <button className={`lg:hidden ${light ? "text-ink-foreground" : "text-foreground"}`} onClick={() => setMobile(true)} aria-label="Open menu"><Menu /></button>
+            <button className={`shrink-0 xl:hidden ${light ? "text-ink-foreground" : "text-foreground"}`} onClick={() => setMobile(true)} aria-label="Open menu"><Menu /></button>
           </div>
         </div>
       </div>
@@ -58,7 +60,7 @@ export function Header() {
       <AnimatePresence>
         {open && (
           <motion.div initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} transition={{ duration: 0.3 }}
-            className="absolute inset-x-0 hidden border-b border-border bg-background/95 shadow-2xl backdrop-blur-xl lg:block">
+            className="absolute inset-x-0 hidden border-b border-border bg-background/95 shadow-2xl backdrop-blur-xl xl:block">
             <div className="mx-auto grid max-w-7xl grid-cols-[1fr_2fr] gap-10 px-8 py-10">
               {open === "destinations" ? (
                 <>
@@ -113,8 +115,14 @@ export function Header() {
       <AnimatePresence>
         {mobile && (
           <motion.div initial={{ clipPath: "circle(0% at 95% 4%)" }} animate={{ clipPath: "circle(150% at 95% 4%)" }} exit={{ clipPath: "circle(0% at 95% 4%)" }} transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed inset-0 z-50 flex flex-col bg-ink p-6 text-ink-foreground lg:hidden">
-            <div className="flex items-center justify-between"><Logo light /><button onClick={() => setMobile(false)} aria-label="Close menu"><X /></button></div>
+            className="fixed inset-0 z-50 flex flex-col bg-ink p-6 text-ink-foreground xl:hidden">
+            <div className="flex items-center justify-between">
+              <Logo light />
+              <div className="flex items-center gap-2">
+                <AuthButton light />
+                <button onClick={() => setMobile(false)} aria-label="Close menu"><X /></button>
+              </div>
+            </div>
             <nav className="mt-12 flex flex-col gap-5 font-display text-4xl" aria-label="Mobile">
               {[["/", "Explore"], ["/destinations", "Destinations"], ["/packages", "Holiday Packages"], ["/testimonials", "Traveller Stories"], ["/about", "About"], ["/contact", "Contact"], ["/plan", "Plan Your Trip"]].map(([to, l], i) => (
                 <motion.div key={to} initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.15 + i * 0.06 }}>
