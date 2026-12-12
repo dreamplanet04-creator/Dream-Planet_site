@@ -11,6 +11,31 @@ import { AuthButton } from "./AuthButton";
 
 type MenuKey = "destinations" | "holidays" | null;
 
+const experienceRoutes = {
+  Honeymoon: "/experiences/honeymoon",
+  Family: "/experiences/family",
+  Adventure: "/experiences/adventure",
+  Luxury: "/experiences/luxury",
+  Group: "/experiences/group",
+  Corporate: "/experiences/corporate",
+} as const;
+
+const mobileLinks = [
+  { to: "/", label: "Explore" },
+  { to: "/destinations", label: "Destinations" },
+  { to: "/packages", label: "Holiday Packages" },
+  { to: "/experiences/honeymoon", label: "Honeymoon Escapes" },
+  { to: "/experiences/family", label: "Family Holidays" },
+  { to: "/experiences/adventure", label: "Adventure Trips" },
+  { to: "/experiences/group", label: "Group Departures" },
+  { to: "/experiences/luxury", label: "Luxury Getaways" },
+  { to: "/experiences/corporate", label: "Corporate Travel" },
+  { to: "/testimonials", label: "Traveller Stories" },
+  { to: "/about", label: "About" },
+  { to: "/contact", label: "Contact" },
+  { to: "/plan", label: "Plan Your Trip" },
+] as const;
+
 export function Header() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const [scrolled, setScrolled] = useState(false);
@@ -98,13 +123,41 @@ export function Header() {
                     <Link to="/packages" className="mt-5 inline-flex rounded-full border border-foreground px-5 py-2 text-sm font-medium hover:bg-foreground hover:text-background">View all packages</Link>
                   </div>
                   <div className="grid grid-cols-3 gap-4">
-                    {experiences.map((e) => (
-                      <Link key={e.key} to="/packages" search={{ category: e.key }} className="group relative h-32 overflow-hidden rounded-xl">
-                        <R2Image src={img[e.image]} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110" />
-                        <div className="absolute inset-0 bg-ink/45 transition-colors group-hover:bg-ink/25" />
-                        <span className="absolute bottom-3 left-3 font-display text-lg text-ink-foreground">{e.title}</span>
-                      </Link>
-                    ))}
+                    {experiences.map((e) => {
+                      const tile = (
+                        <>
+                          <R2Image
+                            src={img[e.image]}
+                            alt=""
+                            loading="lazy"
+                            className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
+                          />
+                          <div className="absolute inset-0 bg-ink/45 transition-colors group-hover:bg-ink/25" />
+                          <span className="absolute bottom-3 left-3 font-display text-lg text-ink-foreground">
+                            {e.title}
+                          </span>
+                        </>
+                      );
+                      const className = "group relative h-32 overflow-hidden rounded-xl";
+
+                      if (e.key === "Spiritual") {
+                        return (
+                          <Link
+                            key={e.key}
+                            to="/packages"
+                            search={{ category: e.key }}
+                            className={className}
+                          >
+                            {tile}
+                          </Link>
+                        );
+                      }
+                      return (
+                        <Link key={e.key} to={experienceRoutes[e.key]} className={className}>
+                          {tile}
+                        </Link>
+                      );
+                    })}
                   </div>
                 </>
               )}
@@ -125,9 +178,9 @@ export function Header() {
               </div>
             </div>
             <nav className="mt-12 flex flex-col gap-5 font-display text-4xl" aria-label="Mobile">
-              {[["/", "Explore"], ["/destinations", "Destinations"], ["/packages", "Holiday Packages"], ["/testimonials", "Traveller Stories"], ["/about", "About"], ["/contact", "Contact"], ["/plan", "Plan Your Trip"]].map(([to, l], i) => (
+              {mobileLinks.map(({ to, label }, i) => (
                 <motion.div key={to} initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.15 + i * 0.06 }}>
-                  <Link to={to as "/"} onClick={to === "/plan" ? fireConfettiFireworks : undefined} className="hover:text-primary">{l}</Link>
+                  <Link to={to} onClick={to === "/plan" ? fireConfettiFireworks : undefined} className="hover:text-primary">{label}</Link>
                 </motion.div>
               ))}
             </nav>

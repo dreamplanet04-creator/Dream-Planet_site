@@ -16,6 +16,12 @@ import { Route as DestinationsRouteImport } from './routes/destinations'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PlanRouteImport } from './routes/plan'
 import { Route as TestimonialsRouteImport } from './routes/testimonials'
+import { Route as ExperiencesAdventureRouteImport } from './routes/experiences/adventure'
+import { Route as ExperiencesCorporateRouteImport } from './routes/experiences/corporate'
+import { Route as ExperiencesFamilyRouteImport } from './routes/experiences/family'
+import { Route as ExperiencesGroupRouteImport } from './routes/experiences/group'
+import { Route as ExperiencesHoneymoonRouteImport } from './routes/experiences/honeymoon'
+import { Route as ExperiencesLuxuryRouteImport } from './routes/experiences/luxury'
 import { Route as PackagesIndexRouteImport } from './routes/packages.index'
 import { Route as PackagesSlugRouteImport } from './routes/packages.$slug'
 
@@ -54,6 +60,36 @@ const TestimonialsRoute = TestimonialsRouteImport.update({
   path: '/testimonials',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ExperiencesAdventureRoute = ExperiencesAdventureRouteImport.update({
+  id: '/experiences/adventure',
+  path: '/experiences/adventure',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExperiencesCorporateRoute = ExperiencesCorporateRouteImport.update({
+  id: '/experiences/corporate',
+  path: '/experiences/corporate',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExperiencesFamilyRoute = ExperiencesFamilyRouteImport.update({
+  id: '/experiences/family',
+  path: '/experiences/family',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExperiencesGroupRoute = ExperiencesGroupRouteImport.update({
+  id: '/experiences/group',
+  path: '/experiences/group',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExperiencesHoneymoonRoute = ExperiencesHoneymoonRouteImport.update({
+  id: '/experiences/honeymoon',
+  path: '/experiences/honeymoon',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExperiencesLuxuryRoute = ExperiencesLuxuryRouteImport.update({
+  id: '/experiences/luxury',
+  path: '/experiences/luxury',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PackagesIndexRoute = PackagesIndexRouteImport.update({
   id: '/packages/',
   path: '/packages/',
@@ -73,6 +109,12 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/plan': typeof PlanRoute
   '/testimonials': typeof TestimonialsRoute
+  '/experiences/adventure': typeof ExperiencesAdventureRoute
+  '/experiences/corporate': typeof ExperiencesCorporateRoute
+  '/experiences/family': typeof ExperiencesFamilyRoute
+  '/experiences/group': typeof ExperiencesGroupRoute
+  '/experiences/honeymoon': typeof ExperiencesHoneymoonRoute
+  '/experiences/luxury': typeof ExperiencesLuxuryRoute
   '/packages/$slug': typeof PackagesSlugRoute
   '/packages/': typeof PackagesIndexRoute
 }
@@ -84,6 +126,12 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/plan': typeof PlanRoute
   '/testimonials': typeof TestimonialsRoute
+  '/experiences/adventure': typeof ExperiencesAdventureRoute
+  '/experiences/corporate': typeof ExperiencesCorporateRoute
+  '/experiences/family': typeof ExperiencesFamilyRoute
+  '/experiences/group': typeof ExperiencesGroupRoute
+  '/experiences/honeymoon': typeof ExperiencesHoneymoonRoute
+  '/experiences/luxury': typeof ExperiencesLuxuryRoute
   '/packages/$slug': typeof PackagesSlugRoute
   '/packages': typeof PackagesIndexRoute
 }
@@ -96,6 +144,12 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/plan': typeof PlanRoute
   '/testimonials': typeof TestimonialsRoute
+  '/experiences/adventure': typeof ExperiencesAdventureRoute
+  '/experiences/corporate': typeof ExperiencesCorporateRoute
+  '/experiences/family': typeof ExperiencesFamilyRoute
+  '/experiences/group': typeof ExperiencesGroupRoute
+  '/experiences/honeymoon': typeof ExperiencesHoneymoonRoute
+  '/experiences/luxury': typeof ExperiencesLuxuryRoute
   '/packages/$slug': typeof PackagesSlugRoute
   '/packages/': typeof PackagesIndexRoute
 }
@@ -109,6 +163,12 @@ export interface FileRouteTypes {
     | '/login'
     | '/plan'
     | '/testimonials'
+    | '/experiences/adventure'
+    | '/experiences/corporate'
+    | '/experiences/family'
+    | '/experiences/group'
+    | '/experiences/honeymoon'
+    | '/experiences/luxury'
     | '/packages/$slug'
     | '/packages/'
   fileRoutesByTo: FileRoutesByTo
@@ -120,6 +180,12 @@ export interface FileRouteTypes {
     | '/login'
     | '/plan'
     | '/testimonials'
+    | '/experiences/adventure'
+    | '/experiences/corporate'
+    | '/experiences/family'
+    | '/experiences/group'
+    | '/experiences/honeymoon'
+    | '/experiences/luxury'
     | '/packages/$slug'
     | '/packages'
   id:
@@ -131,6 +197,12 @@ export interface FileRouteTypes {
     | '/login'
     | '/plan'
     | '/testimonials'
+    | '/experiences/adventure'
+    | '/experiences/corporate'
+    | '/experiences/family'
+    | '/experiences/group'
+    | '/experiences/honeymoon'
+    | '/experiences/luxury'
     | '/packages/$slug'
     | '/packages/'
   fileRoutesById: FileRoutesById
@@ -143,6 +215,12 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   PlanRoute: typeof PlanRoute
   TestimonialsRoute: typeof TestimonialsRoute
+  ExperiencesAdventureRoute: typeof ExperiencesAdventureRoute
+  ExperiencesCorporateRoute: typeof ExperiencesCorporateRoute
+  ExperiencesFamilyRoute: typeof ExperiencesFamilyRoute
+  ExperiencesGroupRoute: typeof ExperiencesGroupRoute
+  ExperiencesHoneymoonRoute: typeof ExperiencesHoneymoonRoute
+  ExperiencesLuxuryRoute: typeof ExperiencesLuxuryRoute
   PackagesSlugRoute: typeof PackagesSlugRoute
   PackagesIndexRoute: typeof PackagesIndexRoute
 }
@@ -198,6 +276,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TestimonialsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/experiences/adventure': {
+      id: '/experiences/adventure'
+      path: '/experiences/adventure'
+      fullPath: '/experiences/adventure'
+      preLoaderRoute: typeof ExperiencesAdventureRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/experiences/corporate': {
+      id: '/experiences/corporate'
+      path: '/experiences/corporate'
+      fullPath: '/experiences/corporate'
+      preLoaderRoute: typeof ExperiencesCorporateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/experiences/family': {
+      id: '/experiences/family'
+      path: '/experiences/family'
+      fullPath: '/experiences/family'
+      preLoaderRoute: typeof ExperiencesFamilyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/experiences/group': {
+      id: '/experiences/group'
+      path: '/experiences/group'
+      fullPath: '/experiences/group'
+      preLoaderRoute: typeof ExperiencesGroupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/experiences/honeymoon': {
+      id: '/experiences/honeymoon'
+      path: '/experiences/honeymoon'
+      fullPath: '/experiences/honeymoon'
+      preLoaderRoute: typeof ExperiencesHoneymoonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/experiences/luxury': {
+      id: '/experiences/luxury'
+      path: '/experiences/luxury'
+      fullPath: '/experiences/luxury'
+      preLoaderRoute: typeof ExperiencesLuxuryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/packages/': {
       id: '/packages/'
       path: '/packages'
@@ -223,6 +343,12 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   PlanRoute: PlanRoute,
   TestimonialsRoute: TestimonialsRoute,
+  ExperiencesAdventureRoute: ExperiencesAdventureRoute,
+  ExperiencesCorporateRoute: ExperiencesCorporateRoute,
+  ExperiencesFamilyRoute: ExperiencesFamilyRoute,
+  ExperiencesGroupRoute: ExperiencesGroupRoute,
+  ExperiencesHoneymoonRoute: ExperiencesHoneymoonRoute,
+  ExperiencesLuxuryRoute: ExperiencesLuxuryRoute,
   PackagesSlugRoute: PackagesSlugRoute,
   PackagesIndexRoute: PackagesIndexRoute,
 }
