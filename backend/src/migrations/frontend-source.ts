@@ -10,10 +10,7 @@ export type FrontendSource = {
   images: { key: string; sourcePath: string }[];
 };
 
-const frontendRoot = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../creative-reference-studio-manthan",
-);
+const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 function sourceError(sourceFile: ts.SourceFile, node: ts.Node, message: string): Error {
   const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
