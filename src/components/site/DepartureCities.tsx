@@ -4,6 +4,7 @@ import type { DepartureCity } from "@/lib/data";
 import { cityPackages, departureCities, fmt } from "@/lib/data";
 import { img } from "@/lib/images";
 import { Eyebrow, Reveal } from "@/components/site/Reveal";
+import { R2Image } from "@/components/site/R2Image";
 
 // Fallback pastel tile tones, for a city added before its artwork exists. Measured with the WCAG
 // formula against both ends of the gradient: the airport code reads at 5.9–8.7:1 on every hue.
@@ -19,7 +20,7 @@ function CityTile({ city }: { city: DepartureCity }) {
   if (city.image) {
     return (
       <div className="relative aspect-[4/3] overflow-hidden">
-        <img
+        <R2Image
           src={img[city.image]}
           alt=""
           width={200}

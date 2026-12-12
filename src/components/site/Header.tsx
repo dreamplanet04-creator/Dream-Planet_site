@@ -4,6 +4,7 @@ import { ChevronDown, Menu, Phone, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { business, destinations, experiences } from "@/lib/data";
 import { img } from "@/lib/images";
+import { R2Image } from "@/components/site/R2Image";
 import { fireConfettiFireworks } from "@/lib/confetti";
 import { Logo } from "./Logo";
 import { AuthButton } from "./AuthButton";
@@ -65,7 +66,7 @@ export function Header() {
               {open === "destinations" ? (
                 <>
                   <div className="relative overflow-hidden rounded-2xl">
-                    <img src={img.switzerland} alt="" className="h-full max-h-72 w-full object-cover" />
+                    <R2Image src={img.switzerland} alt="" className="h-full max-h-72 w-full object-cover" />
                     <div className="absolute inset-0 bg-linear-to-t from-ink/80 to-transparent" />
                     <div className="absolute bottom-5 left-5 right-5 text-ink-foreground">
                       <p className="font-display text-2xl">Where to next?</p>
@@ -99,7 +100,7 @@ export function Header() {
                   <div className="grid grid-cols-3 gap-4">
                     {experiences.map((e) => (
                       <Link key={e.key} to="/packages" search={{ category: e.key }} className="group relative h-32 overflow-hidden rounded-xl">
-                        <img src={img[e.image]} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110" />
+                        <R2Image src={img[e.image]} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110" />
                         <div className="absolute inset-0 bg-ink/45 transition-colors group-hover:bg-ink/25" />
                         <span className="absolute bottom-3 left-3 font-display text-lg text-ink-foreground">{e.title}</span>
                       </Link>

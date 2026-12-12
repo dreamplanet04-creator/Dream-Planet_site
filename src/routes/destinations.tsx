@@ -5,6 +5,7 @@ import { Search } from "lucide-react";
 import { useEffect } from "react";
 import { destinations, packages, fmt } from "@/lib/data";
 import { img } from "@/lib/images";
+import { R2Image } from "@/components/site/R2Image";
 import { PageHero } from "@/components/site/PageHero";
 import { Reveal } from "@/components/site/Reveal";
 
@@ -52,7 +53,7 @@ function Destinations() {
               <Reveal key={d.slug}>
                 <article id={d.slug} className={`grid items-center gap-10 md:grid-cols-2 ${focus === d.slug ? "rounded-[2rem] ring-2 ring-primary ring-offset-8 ring-offset-background" : ""}`}>
                   <div className={`relative ${i % 2 ? "md:order-2" : ""}`}>
-                    <img src={img[d.image]} alt={d.name} loading="lazy" className={`aspect-[4/5] w-full object-cover shadow-(--shadow-float) ${i % 2 ? "rounded-[200px_200px_2rem_2rem]" : "rounded-[2rem_200px_2rem_2rem]"}`} />
+                    <R2Image src={img[d.image]} alt={d.name} loading="lazy" className={`aspect-[4/5] w-full object-cover shadow-(--shadow-float) ${i % 2 ? "rounded-[200px_200px_2rem_2rem]" : "rounded-[2rem_200px_2rem_2rem]"}`} />
                     <span className="absolute -bottom-6 left-6 rounded-full bg-primary px-5 py-2 text-xs font-semibold uppercase tracking-widest text-primary-foreground">{d.region === "domestic" ? "India" : d.country}</span>
                   </div>
                   <div>

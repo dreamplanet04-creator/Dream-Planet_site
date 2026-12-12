@@ -57,3 +57,43 @@ export const img = {
   pune,
 };
 export type ImgKey = keyof typeof img;
+
+export const r2ObjectKeys = {
+  hero: "media/site/hero/hero.jpg",
+  kashmir: "media/site/kashmir/kashmir.jpg",
+  maldives: "media/site/maldives/maldives.jpg",
+  bali: "media/site/bali/bali.jpg",
+  switzerland: "media/site/switzerland/switzerland.jpg",
+  dubai: "media/site/dubai/dubai.jpg",
+  thailand: "media/site/thailand/thailand.jpg",
+  andaman: "media/site/andaman/andaman.jpg",
+  rajasthan: "media/site/rajasthan/rajasthan.jpg",
+  kerala: "media/site/kerala/kerala.jpg",
+  honeymoon: "media/site/honeymoon/honeymoon.jpg",
+  adventure: "media/site/adventure/adventure.jpg",
+  group: "media/site/group/group.jpg",
+  logo: "media/site/logo/dream-planet-logo.webp",
+  ahmedabad: "media/site/ahmedabad/ahmedabad.webp",
+  bengaluru: "media/site/bengaluru/banglore_1788156842754.webp",
+  chennai: "media/site/chennai/chennai.webp",
+  delhi: "media/site/delhi/delhi.webp",
+  guwahati: "media/site/guwahati/guwahati.webp",
+  hyderabad: "media/site/hyderabad/hyderabad.webp",
+  jaipur: "media/site/jaipur/jaipur.webp",
+  kochi: "media/site/kochi/kochi.webp",
+  kolkata: "media/site/kolkata/kolkata.webp",
+  mumbai: "media/site/mumbai/mumbai_1788156867565.webp",
+  pune: "media/site/pune/pune.webp",
+} satisfies Record<ImgKey, string>;
+
+const imageKeyByLocalUrl = new Map<string, ImgKey>(
+  (Object.keys(img) as ImgKey[]).map((key) => [img[key], key]),
+);
+const r2PublicBaseUrl = import.meta.env["VITE_R2_PUBLIC_BASE_URL"]?.trim().replace(/\/+$/, "");
+
+export function getImageSource(localUrl: string): string {
+  const imageKey = imageKeyByLocalUrl.get(localUrl);
+  if (!r2PublicBaseUrl || !imageKey) return localUrl;
+
+  return `${r2PublicBaseUrl}/${r2ObjectKeys[imageKey]}`;
+}

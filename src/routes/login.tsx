@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, Compass, LogOut, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { img } from "@/lib/images";
+import { R2Image } from "@/components/site/R2Image";
 import { getInitials, signOut, type AuthUser } from "@/lib/auth";
 import { useAuth } from "@/hooks/use-auth";
 import { AuthForm } from "@/components/site/AuthForm";
@@ -102,7 +103,7 @@ function LoginPage() {
 
   return (
     <section className="relative overflow-hidden bg-ink pb-24 pt-32 text-ink-foreground lg:pt-36">
-      <img
+      <R2Image
         src={img.honeymoon}
         alt=""
         className="absolute inset-0 h-full w-full object-cover opacity-25"

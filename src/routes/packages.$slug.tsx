@@ -4,6 +4,7 @@ import { Check, Clock, Info, MapPin, X } from "lucide-react";
 import { useState } from "react";
 import { fmt, getDest, getPkg, packages } from "@/lib/data";
 import { img } from "@/lib/images";
+import { R2Image } from "@/components/site/R2Image";
 import { EnquiryForm } from "@/components/site/EnquiryForm";
 import { PackageCard } from "@/components/site/PackageCard";
 import { Reveal } from "@/components/site/Reveal";
@@ -41,7 +42,7 @@ function Detail() {
   return (
     <>
       <section className="relative h-[92svh] overflow-hidden bg-ink text-ink-foreground">
-        <motion.img key={cur} src={img[cur]} alt={p.title} fetchPriority="high" initial={{ opacity: 0, scale: 1.08 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 1.2 }} className="absolute inset-0 h-full w-full object-cover" />
+        <R2Image key={cur} src={img[cur]} alt={p.title} fetchPriority="high" initial={{ opacity: 0, scale: 1.08 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 1.2 }} className="absolute inset-0 h-full w-full object-cover" />
         <div className="absolute inset-0 bg-linear-to-t from-ink via-ink/30 to-ink/40" />
         <div className="relative mx-auto flex h-full max-w-7xl flex-col justify-end px-5 pb-14 lg:px-8">
           <p className="flex items-center gap-2 text-sm text-gold"><MapPin className="h-4 w-4" /> {getDest(p.destination)?.name} · {p.category}</p>
@@ -54,7 +55,7 @@ function Detail() {
             <div className="flex gap-2">
               {p.gallery.map((k, i) => (
                 <button key={k + i} onClick={() => setG(i)} aria-label={`Show photo ${i + 1}`} className={`h-16 w-20 overflow-hidden rounded-xl ring-2 transition ${g === i ? "ring-primary" : "ring-transparent opacity-60 hover:opacity-100"}`}>
-                  <img src={img[k]} alt="" className="h-full w-full object-cover" />
+                  <R2Image src={img[k]} alt="" className="h-full w-full object-cover" />
                 </button>
               ))}
             </div>

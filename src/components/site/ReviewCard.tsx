@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Quote, Star, Trash2 } from "lucide-react";
 import { destinationLabel, formatReviewDate, type Review } from "@/lib/reviews";
+import { R2Image } from "@/components/site/R2Image";
 
 /** Five stars, filled to the nearest whole rating. */
 export function Stars({
@@ -66,7 +67,7 @@ export function ReviewCard({
     >
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-secondary">
         {image ? (
-          <img
+          <R2Image
             src={image}
             alt={`${review.name} on the ${place} trip`}
             loading="lazy"
@@ -104,7 +105,7 @@ export function ReviewCard({
               aria-pressed={i === active}
               className={`h-11 w-14 overflow-hidden rounded-md ring-2 transition ${i === active ? "ring-primary" : "ring-transparent opacity-70 hover:opacity-100"}`}
             >
-              <img
+              <R2Image
                 src={p}
                 alt=""
                 loading="lazy"

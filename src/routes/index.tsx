@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Compass, HeartHandshake, MapPin, P
 import { useRef, useState } from "react";
 import { destinations, experiences, fmt, offers, packages, getPkg } from "@/lib/data";
 import { img } from "@/lib/images";
+import { R2Image } from "@/components/site/R2Image";
 import { Eyebrow, Reveal, SplitWords } from "@/components/site/Reveal";
 import { PackageCard } from "@/components/site/PackageCard";
 import { Reviews } from "@/components/site/Reviews";
@@ -63,7 +64,7 @@ function Hero() {
 
   return (
     <section ref={ref} className="relative flex min-h-[100svh] items-end overflow-hidden bg-ink pb-16 pt-32 text-ink-foreground">
-      <motion.img src={img.hero} alt="Traveller above the ocean at sunset" fetchPriority="high" style={{ y, scale }} className="absolute inset-0 h-full w-full object-cover" />
+      <R2Image src={img.hero} alt="Traveller above the ocean at sunset" fetchPriority="high" style={{ y, scale }} className="absolute inset-0 h-full w-full object-cover" />
       <div className="absolute inset-0 bg-linear-to-t from-ink via-ink/30 to-ink/50" />
       <svg className="pointer-events-none absolute inset-0 h-full w-full opacity-60" viewBox="0 0 1440 900" preserveAspectRatio="none" aria-hidden>
         <path d="M-50 700 C 300 400, 700 750, 1000 300 S 1400 150, 1500 120" fill="none" stroke="var(--gold)" strokeWidth="1.5" className="flight-path" />
@@ -102,7 +103,7 @@ function Hero() {
           ].map((p) => (
             <motion.div key={p.k} initial={{ opacity: 0, y: 60 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: p.d, duration: 1 }} className={`absolute ${p.c}`}>
               <div className="animate-floaty rounded-2xl bg-ink-foreground p-2 pb-8 shadow-2xl">
-                <img src={img[p.k]} alt="" className="aspect-[4/5] w-full rounded-xl object-cover" />
+                <R2Image src={img[p.k]} alt="" className="aspect-[4/5] w-full rounded-xl object-cover" />
                 <span className="absolute bottom-2 left-3 font-display text-sm italic text-ink">{p.l}</span>
               </div>
             </motion.div>
@@ -134,7 +135,7 @@ function Discover() {
         {destinations.map((d, i) => (
           <Reveal key={d.slug} delay={(i % 4) * 0.06} className={`${layout[i] ?? ""} ${i === 0 ? "col-span-2 row-span-2" : ""}`}>
             <Link to="/destinations" search={{ focus: d.slug }} className="group relative block h-full overflow-hidden rounded-[1.5rem]">
-              <img src={img[d.image]} alt={d.name} loading="lazy" className="h-full w-full object-cover transition-transform duration-[1.4s] group-hover:scale-110" />
+              <R2Image src={img[d.image]} alt={d.name} loading="lazy" className="h-full w-full object-cover transition-transform duration-[1.4s] group-hover:scale-110" />
               <div className="absolute inset-0 bg-linear-to-t from-ink/80 via-transparent to-transparent" />
               <span className="absolute left-4 top-4 font-display text-sm italic text-ink-foreground/80">No. {String(i + 1).padStart(2, "0")}</span>
               <div className="absolute bottom-4 left-4 right-4 text-ink-foreground">
@@ -186,7 +187,7 @@ function Signature() {
       <div className="mt-14 grid gap-10 lg:grid-cols-[1fr_1.1fr]">
         <div className="relative aspect-[4/5] overflow-hidden rounded-[2rem] lg:aspect-auto">
           {sig.map((p, i) => (
-            <motion.img key={p.slug} src={img[p.image]} alt={p.title} loading="lazy" className="absolute inset-0 h-full w-full object-cover" initial={false} animate={{ opacity: i === a ? 1 : 0, scale: i === a ? 1 : 1.08 }} transition={{ duration: 0.9 }} />
+            <R2Image key={p.slug} src={img[p.image]} alt={p.title} loading="lazy" className="absolute inset-0 h-full w-full object-cover" initial={false} animate={{ opacity: i === a ? 1 : 0, scale: i === a ? 1 : 1.08 }} transition={{ duration: 0.9 }} />
           ))}
           <div className="absolute inset-0 bg-linear-to-t from-ink/80 to-transparent" />
           <div className="absolute bottom-6 left-6 right-6 text-ink-foreground">
@@ -238,7 +239,7 @@ function Experiences() {
         <div className="relative h-[560px]">
           {experiences.map((e, i) => (
             <motion.div key={e.key} initial={false} animate={{ opacity: a === i ? 1 : 0, clipPath: a === i ? "inset(0% 0% 0% 0% round 200px 200px 24px 24px)" : "inset(10% 10% 10% 10% round 200px 200px 24px 24px)" }} transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }} className="absolute inset-0">
-              <img src={img[e.image]} alt={e.title} loading="lazy" className="h-full w-full object-cover" />
+              <R2Image src={img[e.image]} alt={e.title} loading="lazy" className="h-full w-full object-cover" />
               <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-ink/80 to-transparent p-8 text-ink-foreground"><p className="font-display text-2xl italic">{e.line}</p></div>
             </motion.div>
           ))}
@@ -301,7 +302,7 @@ function Offers() {
           return (
             <Reveal key={o.slug} delay={i * 0.08}>
               <Link to="/packages/$slug" params={{ slug: o.slug }} className="group grid overflow-hidden rounded-[1.75rem] bg-card shadow-sm ring-1 ring-border transition-shadow hover:shadow-(--shadow-float) md:grid-cols-[220px_1fr_220px]">
-                <img src={img[p.image]} alt="" loading="lazy" className="h-48 w-full object-cover md:h-full" />
+                <R2Image src={img[p.image]} alt="" loading="lazy" className="h-48 w-full object-cover md:h-full" />
                 <div className="relative p-7">
                   <span className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold uppercase tracking-wider">{o.tag}</span>
                   <p className="mt-4 font-display text-3xl">{o.title}</p>
@@ -331,8 +332,8 @@ function Planner() {
         <h2 className="mt-4 text-5xl font-light leading-tight md:text-6xl">Tell us the dream. We'll draw the <em className="text-primary">map</em>.</h2>
         <p className="mt-5 max-w-md text-muted-foreground">Share a few details and our planners will shape an itinerary around you — hotels, flights, sightseeing and forex included.</p>
         <div className="relative mt-10 hidden h-64 lg:block">
-          <img src={img.bali} alt="" loading="lazy" className="absolute left-0 top-0 h-56 w-44 rotate-[-4deg] rounded-[100px_100px_20px_20px] object-cover shadow-xl" />
-          <img src={img.switzerland} alt="" loading="lazy" className="absolute left-40 top-8 h-56 w-44 rotate-[5deg] rounded-[20px_20px_100px_100px] object-cover shadow-xl" />
+          <R2Image src={img.bali} alt="" loading="lazy" className="absolute left-0 top-0 h-56 w-44 rotate-[-4deg] rounded-[100px_100px_20px_20px] object-cover shadow-xl" />
+          <R2Image src={img.switzerland} alt="" loading="lazy" className="absolute left-40 top-8 h-56 w-44 rotate-[5deg] rounded-[20px_20px_100px_100px] object-cover shadow-xl" />
         </div>
       </Reveal>
       <Reveal delay={0.1} className="relative rounded-[2rem] bg-card p-8 shadow-(--shadow-float) ring-1 ring-border">
@@ -346,7 +347,7 @@ function Planner() {
 function FinalCta() {
   return (
     <section className="relative overflow-hidden">
-      <img src={img.andaman} alt="" loading="lazy" className="h-[80vh] w-full object-cover" />
+      <R2Image src={img.andaman} alt="" loading="lazy" className="h-[80vh] w-full object-cover" />
       <div className="absolute inset-0 bg-ink/55" />
       <div className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center text-ink-foreground">
         <Reveal><p className="font-display text-lg italic text-gold">The world is waiting</p></Reveal>

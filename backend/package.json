@@ -9,13 +9,15 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "migrate:data": "tsx src/scripts/migrate-frontend-data.ts",
-    "test:migration": "node --import tsx --test test/migration.test.mjs"
+    "test:migration": "node --import tsx --test test/migration.test.mjs",
+    "media:upload": "tsx src/scripts/upload-media-to-r2.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
