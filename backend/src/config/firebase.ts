@@ -14,9 +14,14 @@ import { getFirestore } from "firebase-admin/firestore";
 
 const projectId = process.env.FIREBASE_PROJECT_ID;
 const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
-const credentialPath =
-  process.env.FIREBASE_SERVICE_ACCOUNT_PATH?.trim() ||
-  process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
+const isProduction =
+  process.env.NODE_ENV === "production" ||
+  process.env.RENDER === "true" ||
+  Boolean(process.env.RENDER_SERVICE_ID);
+const credentialPath = isProduction
+  ? undefined
+  : process.env.FIREBASE_SERVICE_ACCOUNT_PATH?.trim() ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
 
 if (!projectId) {
   throw new Error("FIREBASE_PROJECT_ID is missing");
@@ -54,7 +59,9 @@ if (serviceAccountJson) {
   credential = cert(credentialPath);
 } else {
   throw new Error(
-    "Firebase credentials are missing. Set FIREBASE_SERVICE_ACCOUNT_JSON, FIREBASE_SERVICE_ACCOUNT_PATH, or GOOGLE_APPLICATION_CREDENTIALS.",
+    isProduction
+      ? "Firebase credentials are missing. Set FIREBASE_SERVICE_ACCOUNT_JSON for production; FIREBASE_SERVICE_ACCOUNT_PATH or GOOGLE_APPLICATION_CREDENTIALS are only supported for local development."
+      : "Firebase credentials are missing. Set FIREBASE_SERVICE_ACCOUNT_JSON, FIREBASE_SERVICE_ACCOUNT_PATH, or GOOGLE_APPLICATION_CREDENTIALS.",
   );
 }
 
