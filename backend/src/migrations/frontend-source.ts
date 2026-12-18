@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { relative, resolve } from "node:path";
 import ts from "typescript";
+import { websiteRoot } from "../config/paths.js";
 
 export type FrontendSource = {
   destinations: unknown[];
@@ -10,7 +10,7 @@ export type FrontendSource = {
   images: { key: string; sourcePath: string }[];
 };
 
-const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const frontendRoot = websiteRoot;
 
 function sourceError(sourceFile: ts.SourceFile, node: ts.Node, message: string): Error {
   const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));

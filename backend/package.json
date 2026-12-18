@@ -8,9 +8,11 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/",
+    "test:api": "node --import tsx --test test/api.test.mjs",
+    "test:migration": "node --import tsx --test test/migration.test.mjs",
     "migrate:data": "tsx src/scripts/migrate-frontend-data.ts",
     "test:r2": "tsx src/scripts/test-r2.ts",
-    "test:migration": "node --import tsx --test test/migration.test.mjs",
     "media:upload": "tsx src/scripts/upload-media-to-r2.ts"
   },
   "keywords": [],

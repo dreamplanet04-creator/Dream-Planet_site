@@ -10,6 +10,7 @@ import {
   type ServiceAccount,
 } from "firebase-admin/app";
 
+import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 
 const projectId = process.env.FIREBASE_PROJECT_ID;
@@ -74,3 +75,6 @@ const firebaseApp =
       });
 
 export const db = getFirestore(firebaseApp);
+
+// Firebase Authentication shares the already-initialised app above.
+export const auth = getAuth(firebaseApp);

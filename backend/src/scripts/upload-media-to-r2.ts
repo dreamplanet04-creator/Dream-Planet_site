@@ -1,12 +1,12 @@
 import "dotenv/config";
 
 import { readFile, stat } from "node:fs/promises";
-import { dirname, extname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { extname, resolve } from "node:path";
 
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 
 import { db } from "../config/firebase.js";
+import { websiteRoot } from "../config/paths.js";
 import { r2BucketName, r2Client } from "../config/r2.js";
 
 type MediaDocument = {
@@ -39,11 +39,7 @@ if (args.length > 0 && !apply) {
       };
     });
 
-    const scriptDirectory = dirname(fileURLToPath(import.meta.url));
-    const backendDirectory = resolve(scriptDirectory, "../..");
-    const parentDirectory = resolve(backendDirectory, "..");
-    const frontendProjectDirectory =
-      resolve(parentDirectory, "creative-reference-studio-manthan");
+    const frontendProjectDirectory = websiteRoot;
 
     const objectKeyCounts = new Map<string, number>();
     for (const media of mediaDocuments) {
@@ -68,21 +64,14 @@ if (args.length > 0 && !apply) {
     for (const media of mediaDocuments) {
       if (!media.sourcePath || !media.objectKey) continue;
 
-      const candidateDirectories = [
-        frontendProjectDirectory,
-        parentDirectory,
-      ];
       let sourceFile = "";
 
-      for (const candidateDirectory of candidateDirectories) {
-        const candidate = resolve(candidateDirectory, media.sourcePath);
-        try {
-          await stat(candidate);
-          sourceFile = candidate;
-          break;
-        } catch {
-          // Try the next supported frontend root.
-        }
+      try {
+        const candidate = resolve(frontendProjectDirectory, media.sourcePath);
+        await stat(candidate);
+        sourceFile = candidate;
+      } catch {
+        // The file is reported as missing below.
       }
 
       if (!sourceFile) {
