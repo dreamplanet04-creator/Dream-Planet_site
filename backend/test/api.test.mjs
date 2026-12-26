@@ -265,6 +265,7 @@ function createBaseSeed() {
 
 async function verifyToken(token) {
   if (token === "admin-token") return { uid: "admin-1", email: "admin@example.com" };
+  if (token === "visitor-token") return { uid: "visitor-1", email: "visitor@example.com" };
   if (token === "user-token") return { uid: "user-1", email: null };
   if (token === "expired-token") {
     throw Object.assign(new Error("Token expired"), { code: "auth/id-token-expired" });
@@ -273,6 +274,8 @@ async function verifyToken(token) {
 }
 
 const ADMIN_TOKEN = "admin-token";
+/** Verified Firebase token of an ordinary signed-in Website traveller. */
+const VISITOR_TOKEN = "visitor-token";
 const PUBLIC_BASE_URL = "https://media.dreamplanet.example/";
 
 async function withServer(options, run) {
@@ -518,6 +521,7 @@ test("CRM endpoints require a valid Firebase token and admin access", async () =
       "/api/crm/media",
       "/api/crm/enquiries",
       "/api/crm/form-settings",
+      "/api/crm/reviews",
       "/api/crm/me",
     ]) {
       const response = await request(path);
@@ -1333,13 +1337,133 @@ test("destination itinerary PDFs reference R2 media and protect it from deletion
 });
 
 // ---------------------------------------------------------------------------
+// Signed-in Website form submissions (enquiries, reviews, review photos)
+// ---------------------------------------------------------------------------
+
+test("public website form writes reject unauthenticated callers with 401", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    const body = { type: "Contact", name: "Ravi", phone: "9000000000" };
+    const cases = [
+      { label: "no header", options: {} },
+      {
+        label: "malformed scheme",
+        options: { headers: { Authorization: "Basic abc123" } },
+      },
+      { label: "invalid token", options: { token: "garbage" } },
+      { label: "expired token", options: { token: "expired-token" } },
+    ];
+    for (const { label, options } of cases) {
+      const response = await request("/api/enquiries", {
+        method: "POST",
+        body,
+        ...options,
+      });
+      assert.equal(response.status, 401, `enquiries: ${label}`);
+      assert.equal(response.body.success, false, `enquiries: ${label}`);
+      assert.equal(response.body.error.code, "UNAUTHENTICATED", `enquiries: ${label}`);
+    }
+    assert.equal(fake.counts.writes, 0);
+
+    // Public reads remain anonymous and unchanged.
+    assert.equal((await request("/api/destinations")).status, 200);
+    assert.equal((await request("/api/packages")).status, 200);
+    assert.equal((await request("/api/reviews")).status, 200);
+  });
+
+  await withServer({}, async ({ request, fake }) => {
+    const response = await request("/api/reviews", {
+      method: "POST",
+      body: publicReviewBody(),
+      token: "garbage",
+    });
+    assert.equal(response.status, 401);
+    assert.equal(response.body.error.code, "UNAUTHENTICATED");
+    assert.equal(fake.counts.writes, 0);
+  });
+
+  await withServer({}, async ({ request, fake }) => {
+    const response = await request("/api/reviews/images?filename=a.png", {
+      method: "POST",
+      headers: { "Content-Type": "image/png" },
+      body: PNG_BYTES,
+    });
+    assert.equal(response.status, 401);
+    assert.equal(response.body.error.code, "UNAUTHENTICATED");
+    assert.equal(fake.counts.writes, 0);
+  });
+});
+
+test("signed-in Website submissions persist the verified Firebase uid and email", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    const enquiry = await request("/api/enquiries", {
+      method: "POST",
+      token: VISITOR_TOKEN,
+      body: {
+        type: "Contact",
+        name: "Ravi",
+        phone: "9000000000",
+        // Client-supplied identity fields are rejected instead of trusted.
+        submittedByUid: "admin-1",
+      },
+    });
+    assert.equal(enquiry.status, 400);
+    assert.equal(enquiry.body.error.details[0].path, "submittedByUid");
+
+    const createdEnquiry = await request("/api/enquiries", {
+      method: "POST",
+      token: VISITOR_TOKEN,
+      body: { type: "Contact", name: "Ravi", phone: "9000000000" },
+    });
+    assert.equal(createdEnquiry.status, 201);
+    const storedEnquiry = fake.document("enquiries", createdEnquiry.body.data.id);
+    assert.equal(storedEnquiry.submittedByUid, "visitor-1");
+    assert.equal(storedEnquiry.submittedByEmail, "visitor@example.com");
+  });
+
+  await withServer({}, async ({ request, fake }) => {
+    const createdReview = await request("/api/reviews", {
+      method: "POST",
+      token: VISITOR_TOKEN,
+      body: publicReviewBody(),
+    });
+    assert.equal(createdReview.status, 201);
+    const id = createdReview.body.data.id;
+    const storedReview = fake.document("reviews", id);
+    assert.equal(storedReview.submittedByUid, "visitor-1");
+    assert.equal(storedReview.submittedByEmail, "visitor@example.com");
+
+    // Admin approval publishes the review, but the public payload never leaks identity.
+    await request(`/api/crm/reviews/${id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "published" },
+    });
+    const publicList = await request("/api/reviews");
+    assert.equal(publicList.status, 200);
+    assert.equal(publicList.body.data[0].id, id);
+    assert.equal("submittedByUid" in publicList.body.data[0], false);
+    assert.equal("submittedByEmail" in publicList.body.data[0], false);
+    const publicOne = await request(`/api/reviews/${id}`);
+    assert.equal(publicOne.status, 200);
+    assert.equal("submittedByUid" in publicOne.body.data, false);
+    assert.equal("submittedByEmail" in publicOne.body.data, false);
+
+    // The CRM still sees the verified submitter identity for moderation.
+    const crmReview = await request(`/api/crm/reviews/${id}`, { token: ADMIN_TOKEN });
+    assert.equal(crmReview.status, 200);
+    assert.equal(crmReview.body.data.submittedByUid, "visitor-1");
+    assert.equal(crmReview.body.data.submittedByEmail, "visitor@example.com");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Public enquiries
 // ---------------------------------------------------------------------------
 
 test("public enquiry submission sanitizes input, generates ids and hides internal fields", async () => {
   await withServer({}, async ({ request, fake }) => {
     const created = await request("/api/enquiries", {
-      method: "POST",
+      method: "POST", token: VISITOR_TOKEN,
       body: {
         type: "Package enquiry",
         name: "  Asha Rao  ",
@@ -1392,7 +1516,7 @@ test("public enquiry submission sanitizes input, generates ids and hides interna
 
     // Optional fields fall back to empty defaults.
     const minimal = await request("/api/enquiries", {
-      method: "POST",
+      method: "POST", token: VISITOR_TOKEN,
       body: { type: "Contact", name: "Ravi", phone: "9000000000" },
     });
     assert.equal(minimal.status, 201);
@@ -1410,7 +1534,7 @@ test("public enquiry submission sanitizes input, generates ids and hides interna
 test("public enquiry submission rejects internal fields, invalid input and unknown references", async () => {
   await withServer({}, async ({ request, fake }) => {
     const valid = { type: "Contact", name: "Ravi", phone: "9000000000" };
-    const submit = (body) => request("/api/enquiries", { method: "POST", body });
+    const submit = (body) => request("/api/enquiries", { method: "POST", token: VISITOR_TOKEN, body });
 
     const injectedStatus = await submit({ ...valid, status: "Converted" });
     assert.equal(injectedStatus.status, 400);
@@ -1484,7 +1608,7 @@ test("public enquiry submission rejects internal fields, invalid input and unkno
 test("public enquiry endpoint rejects malformed JSON and oversized bodies", async () => {
   await withServer({}, async ({ request, fake }) => {
     const malformed = await request("/api/enquiries", {
-      method: "POST",
+      method: "POST", token: VISITOR_TOKEN,
       body: "{not-json",
     });
     assert.equal(malformed.status, 400);
@@ -1493,7 +1617,7 @@ test("public enquiry endpoint rejects malformed JSON and oversized bodies", asyn
     assert.equal(malformed.body.error.message, "Request body must be valid JSON.");
 
     const oversized = await request("/api/enquiries", {
-      method: "POST",
+      method: "POST", token: VISITOR_TOKEN,
       body: { type: "Contact", name: "Ravi", phone: "9000000000", message: "x".repeat(40000) },
     });
     assert.equal(oversized.status, 413);
@@ -1509,11 +1633,11 @@ test("public enquiry endpoint rate limits submission floods", async () => {
   await withServer({}, async ({ request, fake }) => {
     const body = { type: "Contact", name: "Rate Tester", phone: "9000000000" };
     for (let attempt = 1; attempt <= 10; attempt += 1) {
-      const allowed = await request("/api/enquiries", { method: "POST", body });
+      const allowed = await request("/api/enquiries", { method: "POST", token: VISITOR_TOKEN, body });
       assert.equal(allowed.status, 201, `submission ${attempt}`);
     }
 
-    const limited = await request("/api/enquiries", { method: "POST", body });
+    const limited = await request("/api/enquiries", { method: "POST", token: VISITOR_TOKEN, body });
     assert.equal(limited.status, 429);
     assert.equal(limited.body.success, false);
     assert.equal(limited.body.error.code, "RATE_LIMITED");
@@ -1525,6 +1649,64 @@ test("public enquiry endpoint rate limits submission floods", async () => {
 // ---------------------------------------------------------------------------
 // CRM CRUD: enquiries
 // ---------------------------------------------------------------------------
+
+test("public enquiry submission stores a custom destination without creating a destination record", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    const submit = (body) => request("/api/enquiries", { method: "POST", token: VISITOR_TOKEN, body });
+    const destinationsBefore = fake.ids("destinations");
+
+    const created = await submit({
+      type: "Contact",
+      name: "Ravi",
+      phone: "9000000000",
+      customDestination: "  Japan  ",
+    });
+    assert.equal(created.status, 201);
+    // The public caller still receives only its receipt.
+    assert.deepEqual(Object.keys(created.body.data).sort(), ["id", "submittedAt"]);
+
+    const stored = fake.document("enquiries", created.body.data.id);
+    assert.equal(stored.customDestination, "Japan");
+    // A custom destination is never stored as a destination slug or id.
+    assert.equal(stored.destinationId, "");
+    // No destination record is invented for the visitor's text.
+    assert.deepEqual(fake.ids("destinations"), destinationsBefore);
+
+    // Blank, overly long and conflicting destination payloads are rejected.
+    const blank = await submit({
+      type: "Contact",
+      name: "Ravi",
+      phone: "9000000000",
+      customDestination: "   ",
+    });
+    assert.equal(blank.status, 400);
+    assert.equal(blank.body.error.details[0].path, "customDestination");
+    assert.equal(blank.body.error.details[0].message, "Enter your destination.");
+
+    const tooLong = await submit({
+      type: "Contact",
+      name: "Ravi",
+      phone: "9000000000",
+      customDestination: "x".repeat(121),
+    });
+    assert.equal(tooLong.status, 400);
+    assert.equal(tooLong.body.error.details[0].path, "customDestination");
+
+    const conflicting = await submit({
+      type: "Contact",
+      name: "Ravi",
+      phone: "9000000000",
+      destinationId: "kashmir",
+      customDestination: "Japan",
+    });
+    assert.equal(conflicting.status, 400);
+    assert.equal(conflicting.body.error.code, "VALIDATION_ERROR");
+    assert.equal(conflicting.body.error.details[0].path, "customDestination");
+
+    // Only the one valid submission was stored.
+    assert.equal(fake.ids("enquiries").length, 1);
+  });
+});
 
 test("CRM enquiry CRUD validates input, enforces references and round-trips notes", async () => {
   await withServer({}, async ({ request, fake }) => {
@@ -1542,7 +1724,7 @@ test("CRM enquiry CRUD validates input, enforces references and round-trips note
 
     // Public submissions land in the same inbox with workflow defaults.
     const submitted = await request("/api/enquiries", {
-      method: "POST",
+      method: "POST", token: VISITOR_TOKEN,
       body: {
         type: "Package enquiry",
         name: "Asha Rao",
@@ -1709,6 +1891,93 @@ test("CRM enquiry CRUD validates input, enforces references and round-trips note
       ).status,
       404,
     );
+  });
+});
+
+test("CRM enquiries keep custom destinations across edits and reject ambiguous combinations", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    // Legacy record stored before custom destinations existed.
+    const legacy = await request("/api/crm/enquiries", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: {
+        type: "Custom trip",
+        name: "Legacy Traveller",
+        phone: "9000000001",
+        destinationId: "kashmir",
+      },
+    });
+    assert.equal(legacy.status, 201);
+    assert.equal(legacy.body.data.customDestination, "");
+
+    const custom = await request("/api/crm/enquiries", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: {
+        type: "Custom trip",
+        name: "Custom Traveller",
+        phone: "9000000002",
+        customDestination: "Japan",
+      },
+    });
+    assert.equal(custom.status, 201);
+    const customId = custom.body.data.id;
+    assert.equal(custom.body.data.customDestination, "Japan");
+    assert.equal(custom.body.data.destinationId, "");
+
+    // The CRM list returns the stored custom destination.
+    const list = await request("/api/crm/enquiries", { token: ADMIN_TOKEN });
+    assert.equal(list.status, 200);
+    const listed = list.body.data.find((item) => item.id === customId);
+    assert.equal(listed.customDestination, "Japan");
+
+    // A status-only patch leaves the custom destination untouched.
+    const statusOnly = await request(`/api/crm/enquiries/${customId}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "Contacted" },
+    });
+    assert.equal(statusOnly.status, 200);
+    assert.equal(statusOnly.body.data.status, "Contacted");
+    assert.equal(statusOnly.body.data.customDestination, "Japan");
+    assert.equal(fake.document("enquiries", customId).customDestination, "Japan");
+
+    // Adding a listed destination without clearing the custom one is rejected.
+    const conflicting = await request(`/api/crm/enquiries/${customId}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { destinationId: "kashmir" },
+    });
+    assert.equal(conflicting.status, 400);
+    assert.equal(conflicting.body.error.code, "VALIDATION_ERROR");
+    assert.equal(conflicting.body.error.details[0].path, "customDestination");
+    assert.equal(fake.document("enquiries", customId).destinationId, "");
+
+    // Switching to a listed destination clears the custom one in one edit.
+    const switched = await request(`/api/crm/enquiries/${customId}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { destinationId: "kashmir", customDestination: "" },
+    });
+    assert.equal(switched.status, 200);
+    assert.equal(switched.body.data.destinationId, "kashmir");
+    assert.equal(switched.body.data.customDestination, "");
+
+    // Records stored without the new field still load and edit normally.
+    const legacyId = legacy.body.data.id;
+    const legacyStored = fake.document("enquiries", legacyId);
+    delete legacyStored.customDestination;
+    await fake.db.collection("enquiries").doc(legacyId).set(legacyStored);
+    const legacyList = await request("/api/crm/enquiries", { token: ADMIN_TOKEN });
+    assert.equal(legacyList.status, 200);
+    assert.ok(legacyList.body.data.some((item) => item.id === legacyId));
+    const legacyStatus = await request(`/api/crm/enquiries/${legacyId}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "Follow-up" },
+    });
+    assert.equal(legacyStatus.status, 200);
+    assert.equal(legacyStatus.body.data.destinationId, "kashmir");
   });
 });
 
@@ -2036,7 +2305,7 @@ test("public enquiry submission validates against the stored form configuration"
     },
   };
   await withServer({ seed }, async ({ request, fake }) => {
-    const submit = (body) => request("/api/enquiries", { method: "POST", body });
+    const submit = (body) => request("/api/enquiries", { method: "POST", token: VISITOR_TOKEN, body });
 
     // Contact has no dedicated form, so the general form applies.
     const generalOk = await submit({
@@ -2137,6 +2406,68 @@ test("public enquiry submission validates against the stored form configuration"
   });
 });
 
+test("a custom destination satisfies a configured destination question without matching its options", async () => {
+  const destinationForm = formSettingFixture({
+    fields: [
+      { key: "name", label: "Name", kind: "input", placeholder: "", help: "", required: true, options: [] },
+      { key: "phone", label: "Phone", kind: "input", placeholder: "", help: "", required: true, options: [] },
+      {
+        key: "destination",
+        label: "Destination",
+        kind: "select",
+        placeholder: "",
+        help: "",
+        required: true,
+        options: ["Dubai", "Thailand"],
+      },
+    ],
+  });
+  const seed = { ...createBaseSeed(), formSettings: { general: destinationForm } };
+  await withServer({ seed }, async ({ request, fake }) => {
+    const submit = (body) => request("/api/enquiries", { method: "POST", token: VISITOR_TOKEN, body });
+
+    const custom = await submit({
+      type: "Contact",
+      name: "Ravi",
+      phone: "9000000000",
+      customDestination: "Japan",
+    });
+    assert.equal(custom.status, 201, JSON.stringify(custom.body));
+    const customStored = fake.document("enquiries", custom.body.data.id);
+    assert.equal(customStored.customDestination, "Japan");
+    assert.equal(customStored.destinationId, "");
+
+    const listed = await submit({
+      type: "Contact",
+      name: "Ravi",
+      phone: "9000000000",
+      destinationId: "kashmir",
+      fields: [{ label: "Destination", value: "Dubai" }],
+    });
+    assert.equal(listed.status, 201, JSON.stringify(listed.body));
+    assert.equal(fake.document("enquiries", listed.body.data.id).destinationId, "kashmir");
+
+    // Without a custom destination the configured option list still applies.
+    const invalidOption = await submit({
+      type: "Contact",
+      name: "Ravi",
+      phone: "9000000000",
+      fields: [{ label: "Destination", value: "Japan" }],
+    });
+    assert.equal(invalidOption.status, 400);
+    assert.equal(invalidOption.body.error.details[0].path, "fields.destination");
+
+    // The required destination question is still enforced when nothing is chosen.
+    const missingDestination = await submit({
+      type: "Contact",
+      name: "Ravi",
+      phone: "9000000000",
+    });
+    assert.equal(missingDestination.status, 400);
+    assert.equal(missingDestination.body.error.details[0].path, "fields.destination");
+  });
+});
+
 test("inactive forms stop public submissions while unconfigured types keep the base contract", async () => {
   const seed = {
     ...createBaseSeed(),
@@ -2147,7 +2478,7 @@ test("inactive forms stop public submissions while unconfigured types keep the b
   };
   await withServer({ seed }, async ({ request, fake }) => {
     const rejected = await request("/api/enquiries", {
-      method: "POST",
+      method: "POST", token: VISITOR_TOKEN,
       body: { type: "Contact", name: "Ravi", phone: "9000000000" },
     });
     assert.equal(rejected.status, 400);
@@ -2158,7 +2489,7 @@ test("inactive forms stop public submissions while unconfigured types keep the b
 
     // Types with an active dedicated form still work while the fallback is inactive.
     const corporateOk = await request("/api/enquiries", {
-      method: "POST",
+      method: "POST", token: VISITOR_TOKEN,
       body: {
         type: "Corporate",
         name: "Meera",
@@ -2185,10 +2516,212 @@ test("inactive forms stop public submissions while unconfigured types keep the b
   // With no form settings stored at all, the Phase 6 public contract is unchanged.
   await withServer({}, async ({ request }) => {
     const unconfigured = await request("/api/enquiries", {
-      method: "POST",
+      method: "POST", token: VISITOR_TOKEN,
       body: { type: "Corporate", name: "Meera", phone: "9000000001" },
     });
     assert.equal(unconfigured.status, 201);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 8: reviews
+// ---------------------------------------------------------------------------
+
+function reviewFixture(overrides = {}) {
+  return {
+    id: "rev-1",
+    name: "Aarav Mehta",
+    rating: 5,
+    title: "Kashmir, beyond the postcards",
+    text: "Dal Lake at sunrise and a houseboat that felt like home.",
+    destinationId: "kashmir",
+    images: ["kashmir"],
+    status: "published",
+    featured: true,
+    createdAt: "2026-01-15T10:00:00.000Z",
+    updatedAt: "2026-01-15T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+test("CRM review CRUD moderates submissions and validates body and references", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    const anonymous = await request("/api/crm/reviews");
+    assert.equal(anonymous.status, 401);
+    const forbidden = await request("/api/crm/reviews", { token: "user-token" });
+    assert.equal(forbidden.status, 403);
+
+    const empty = await request("/api/crm/reviews", { token: ADMIN_TOKEN });
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.data, []);
+
+    const payload = {
+      name: "  Aarav Mehta  ",
+      rating: 5,
+      title: "Kashmir, beyond the postcards",
+      text: "Dal Lake at sunrise and a houseboat that felt like home.",
+      destinationId: "kashmir",
+      images: ["kashmir", "hero"],
+      featured: true,
+    };
+    const created = await request("/api/crm/reviews", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: payload,
+    });
+    assert.equal(created.status, 201);
+    const review = created.body.data;
+    assert.match(review.id, /^rev-[0-9a-f-]{36}$/);
+    assert.equal(review.name, "Aarav Mehta");
+    assert.equal(review.status, "pending");
+    assert.equal(review.featured, true);
+    assert.deepEqual(review.images, ["kashmir", "hero"]);
+    assert.equal(typeof review.createdAt, "string");
+    assert.equal(typeof review.updatedAt, "string");
+    const stored = fake.document("reviews", review.id);
+    assert.equal(stored.rating, 5);
+    assert.equal(stored.destinationId, "kashmir");
+
+    // Optional fields fall back to documented defaults.
+    const minimal = await request("/api/crm/reviews", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: {
+        name: "Diya Sharma",
+        rating: 4,
+        title: "Maldives in monsoon",
+        text: "Short showers, warm seas, wonderful staff.",
+        destinationId: "maldives",
+      },
+    });
+    assert.equal(minimal.status, 201);
+    assert.equal(minimal.body.data.status, "pending");
+    assert.equal(minimal.body.data.featured, false);
+    assert.deepEqual(minimal.body.data.images, []);
+
+    // Invalid bodies are rejected before any write happens.
+    const writesBefore = fake.counts.writes;
+    const invalidBodies = [
+      [{ ...payload, rating: 0 }, "rating"],
+      [{ ...payload, rating: 6 }, "rating"],
+      [{ ...payload, rating: 4.5 }, "rating"],
+      [{ ...payload, rating: "5" }, "rating"],
+      [{ ...payload, name: "   " }, "name"],
+      [{ ...payload, title: "" }, "title"],
+      [{ ...payload, text: "x".repeat(4001) }, "text"],
+      [{ ...payload, destinationId: "not-real" }, "destinationId"],
+      [{ ...payload, destinationId: "Bad Slug" }, "destinationId"],
+      [{ ...payload, images: ["missing-media"] }, "images.0"],
+      [{ ...payload, images: ["../escape"] }, "images.0"],
+      [{ ...payload, status: "archived" }, "status"],
+      [{ ...payload, featured: "yes" }, "featured"],
+    ];
+    for (const [body, path] of invalidBodies) {
+      const response = await request("/api/crm/reviews", {
+        method: "POST",
+        token: ADMIN_TOKEN,
+        body,
+      });
+      assert.equal(response.status, 400, path);
+      assert.equal(response.body.error.code, "VALIDATION_ERROR", path);
+      assert.ok(
+        response.body.error.details.some((issue) => issue.path === path),
+        `expected an issue at ${path}: ${JSON.stringify(response.body.error.details)}`,
+      );
+    }
+    const unknownField = await request("/api/crm/reviews", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: { ...payload, id: "rev-custom" },
+    });
+    assert.equal(unknownField.status, 400);
+    assert.equal(unknownField.body.error.details[0].path, "id");
+    assert.equal(fake.counts.writes, writesBefore);
+
+    // Moderation: publish, unfeature and edit in one patch.
+    const published = await request(`/api/crm/reviews/${review.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "published", featured: false, rating: 4 },
+    });
+    assert.equal(published.status, 200);
+    assert.equal(published.body.data.status, "published");
+    assert.equal(published.body.data.featured, false);
+    assert.equal(published.body.data.rating, 4);
+    assert.equal(published.body.data.createdAt, review.createdAt);
+    assert.equal(published.body.data.name, "Aarav Mehta");
+
+    const invalidPatch = await request(`/api/crm/reviews/${review.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "archived" },
+    });
+    assert.equal(invalidPatch.status, 400);
+    assert.equal(invalidPatch.body.error.code, "VALIDATION_ERROR");
+
+    const emptyPatch = await request(`/api/crm/reviews/${review.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: {},
+    });
+    assert.equal(emptyPatch.status, 400);
+
+    const unknownPatch = await request(`/api/crm/reviews/${review.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { createdAt: "2020-01-01T00:00:00.000Z" },
+    });
+    assert.equal(unknownPatch.status, 400);
+    assert.equal(unknownPatch.body.error.details[0].path, "createdAt");
+
+    const danglingPatch = await request(`/api/crm/reviews/${review.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { destinationId: "not-real" },
+    });
+    assert.equal(danglingPatch.status, 400);
+    assert.equal(danglingPatch.body.error.details[0].path, "destinationId");
+
+    const invalidId = await request("/api/crm/reviews/Bad%20Id", { token: ADMIN_TOKEN });
+    assert.equal(invalidId.status, 400);
+
+    const missing = await request("/api/crm/reviews/rev-missing", {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "rejected" },
+    });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.code, "NOT_FOUND");
+
+    const fetched = await request(`/api/crm/reviews/${review.id}`, { token: ADMIN_TOKEN });
+    assert.equal(fetched.status, 200);
+    assert.equal(fetched.body.data.rating, 4);
+
+    // Rejected reviews stay visible to the CRM but disappear from the website.
+    const rejected = await request(`/api/crm/reviews/${review.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "rejected" },
+    });
+    assert.equal(rejected.body.data.status, "rejected");
+    assert.equal((await request(`/api/reviews/${review.id}`)).status, 404);
+
+    const deleted = await request(`/api/crm/reviews/${review.id}`, {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.body.data.id, review.id);
+    assert.equal(fake.document("reviews", review.id), undefined);
+    assert.equal(
+      (
+        await request(`/api/crm/reviews/${review.id}`, {
+          method: "DELETE",
+          token: ADMIN_TOKEN,
+        })
+      ).status,
+      404,
+    );
   });
 });
 
@@ -2199,3 +2732,1594 @@ test("inactive forms stop public submissions while unconfigured types keep the b
 
 
 
+
+test("public reviews expose published content only, newest first", async () => {
+  const seed = {
+    ...createBaseSeed(),
+    reviews: {
+      publishedOld: reviewFixture({
+        id: "publishedOld",
+        createdAt: "2025-11-02T09:00:00.000Z",
+        featured: false,
+      }),
+      publishedNew: reviewFixture({
+        id: "publishedNew",
+        name: "Ishita Rao",
+        destinationId: "maldives",
+        images: [],
+        createdAt: "2026-02-10T09:00:00.000Z",
+      }),
+      pendingOne: reviewFixture({
+        id: "pendingOne",
+        status: "pending",
+        createdAt: "2026-03-01T09:00:00.000Z",
+      }),
+      rejectedOne: reviewFixture({
+        id: "rejectedOne",
+        status: "rejected",
+        createdAt: "2026-03-02T09:00:00.000Z",
+      }),
+    },
+  };
+  await withServer({ seed }, async ({ request }) => {
+    const list = await request("/api/reviews");
+    assert.equal(list.status, 200);
+    assert.deepEqual(
+      list.body.data.map((review) => review.id),
+      ["publishedNew", "publishedOld"],
+    );
+    assert.deepEqual(list.body.data[0], {
+      id: "publishedNew",
+      name: "Ishita Rao",
+      rating: 5,
+      title: "Kashmir, beyond the postcards",
+      text: "Dal Lake at sunrise and a houseboat that felt like home.",
+      destinationId: "maldives",
+      images: [],
+      status: "published",
+      featured: true,
+      createdAt: "2026-02-10T09:00:00.000Z",
+    });
+
+    const one = await request("/api/reviews/publishedOld");
+    assert.equal(one.status, 200);
+    assert.equal(one.body.data.id, "publishedOld");
+
+    const pending = await request("/api/reviews/pendingOne");
+    assert.equal(pending.status, 404);
+    assert.equal(pending.body.error.code, "NOT_FOUND");
+    assert.equal((await request("/api/reviews/rejectedOne")).status, 404);
+    assert.equal((await request("/api/reviews/rev-missing")).status, 404);
+    assert.equal((await request("/api/reviews/Bad%20Id")).status, 400);
+
+    // The CRM still sees every moderation state.
+    const crmList = await request("/api/crm/reviews", { token: ADMIN_TOKEN });
+    assert.equal(crmList.status, 200);
+    assert.deepEqual(
+      crmList.body.data.map((review) => review.id),
+      ["rejectedOne", "pendingOne", "publishedNew", "publishedOld"],
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 8: public review submission workflow
+// (Website form -> POST /api/reviews -> CRM moderation -> public reads)
+// ---------------------------------------------------------------------------
+
+function publicReviewBody(overrides = {}) {
+  return {
+    name: "  Sneha Patil  ",
+    rating: 4,
+    title: "Kashmir, planned to the minute",
+    text: "Dal Lake at sunrise and a houseboat that felt like home.",
+    destinationId: "kashmir",
+    ...overrides,
+  };
+}
+
+test("public review submission stores reviews as pending and publishes only after CRM approval", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    const created = await request("/api/reviews", { method: "POST", token: VISITOR_TOKEN, body: publicReviewBody() });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.success, true);
+
+    // The public caller only receives a receipt, never moderation or server fields.
+    assert.deepEqual(Object.keys(created.body.data).sort(), ["createdAt", "id", "status"]);
+    assert.match(created.body.data.id, /^rev-[0-9a-f-]{36}$/);
+    assert.equal(created.body.data.status, "pending");
+
+    const id = created.body.data.id;
+    const stored = fake.document("reviews", id);
+    assert.equal(stored.id, id);
+    assert.equal(stored.name, "Sneha Patil");
+    assert.equal(stored.rating, 4);
+    assert.equal(stored.title, "Kashmir, planned to the minute");
+    assert.equal(stored.text, "Dal Lake at sunrise and a houseboat that felt like home.");
+    assert.equal(stored.destinationId, "kashmir");
+    assert.deepEqual(stored.images, []);
+    // Moderation is server-owned: a visitor never publishes or features a review.
+    assert.equal(stored.status, "pending");
+    assert.equal(stored.featured, false);
+    assert.equal(stored.createdAt, created.body.data.createdAt);
+    assert.equal(typeof stored.updatedAt, "string");
+
+    // Pending reviews stay invisible on the website ...
+    assert.deepEqual((await request("/api/reviews")).body.data, []);
+    assert.equal((await request(`/api/reviews/${id}`)).status, 404);
+
+    // ... but appear in the CRM as pending for moderation.
+    const crmPending = await request("/api/crm/reviews", { token: ADMIN_TOKEN });
+    assert.equal(crmPending.status, 200);
+    assert.deepEqual(
+      crmPending.body.data.map((review) => [review.id, review.status, review.featured]),
+      [[id, "pending", false]],
+    );
+
+    // Approving it in the CRM publishes it to the website.
+    const approved = await request(`/api/crm/reviews/${id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "published" },
+    });
+    assert.equal(approved.status, 200);
+    assert.equal(approved.body.data.status, "published");
+    assert.deepEqual(
+      (await request("/api/reviews")).body.data.map((review) => review.id),
+      [id],
+    );
+    assert.equal((await request(`/api/reviews/${id}`)).status, 200);
+
+    // Rejecting a second submission keeps that one hidden from the website.
+    const second = await request("/api/reviews", {
+      method: "POST", token: VISITOR_TOKEN,
+      body: publicReviewBody({ name: "Imran Shaikh", title: "Good, with a hiccup" }),
+    });
+    assert.equal(second.status, 201);
+    const secondId = second.body.data.id;
+    const rejected = await request(`/api/crm/reviews/${secondId}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "rejected" },
+    });
+    assert.equal(rejected.status, 200);
+    assert.equal(rejected.body.data.status, "rejected");
+    assert.deepEqual(
+      (await request("/api/reviews")).body.data.map((review) => review.id),
+      [id],
+    );
+    assert.equal((await request(`/api/reviews/${secondId}`)).status, 404);
+
+    // The CRM keeps both moderation states visible.
+    const crmAfter = await request("/api/crm/reviews", { token: ADMIN_TOKEN });
+    assert.deepEqual(
+      crmAfter.body.data.map((review) => review.status).sort(),
+      ["published", "rejected"],
+    );
+  });
+});
+
+test("public review submission rejects moderation fields, invalid input and unknown references", async () => {
+  // The write route is rate limited per client IP, so every group below runs against
+  // a fresh app with its own limit window.
+  const submit = async (body) => {
+    let response;
+    await withServer({}, async ({ request, fake }) => {
+      response = await request("/api/reviews", { method: "POST", token: VISITOR_TOKEN, body });
+      // Nothing a rejected submission sends may be written.
+      assert.equal(fake.counts.writes, 0, JSON.stringify(body).slice(0, 80));
+      assert.deepEqual(fake.ids("reviews"), []);
+    });
+    return response;
+  };
+
+  // A visitor can never publish, feature or re-identify their own review.
+  const injectedStatus = await submit({ ...publicReviewBody(), status: "published" });
+  assert.equal(injectedStatus.status, 400);
+  assert.equal(injectedStatus.body.error.code, "VALIDATION_ERROR");
+  assert.deepEqual(injectedStatus.body.error.details, [
+    { path: "status", message: 'Unrecognized field "status".' },
+  ]);
+  assert.equal((await submit({ ...publicReviewBody(), featured: true })).body.error.details[0].path, "featured");
+  assert.equal((await submit({ ...publicReviewBody(), id: "rev-custom" })).body.error.details[0].path, "id");
+  assert.equal(
+    (await submit({ ...publicReviewBody(), createdAt: "2020-01-01T00:00:00.000Z" })).body.error
+      .details[0].path,
+    "createdAt",
+  );
+
+  // Required fields and their bounds are validated with the shared review schema.
+  const missing = await submit({ destinationId: "kashmir" });
+  assert.equal(missing.status, 400);
+  assert.deepEqual(
+    missing.body.error.details.map((issue) => issue.path).sort(),
+    ["name", "rating", "text", "title"],
+  );
+
+  const invalidBodies = [
+    [{ ...publicReviewBody(), rating: 0 }, "rating"],
+    [{ ...publicReviewBody(), rating: 6 }, "rating"],
+    [{ ...publicReviewBody(), rating: 4.5 }, "rating"],
+    [{ ...publicReviewBody(), rating: "5" }, "rating"],
+    [{ ...publicReviewBody(), name: "   " }, "name"],
+    [{ ...publicReviewBody(), title: "" }, "title"],
+    [{ ...publicReviewBody(), text: "   " }, "text"],
+    [{ ...publicReviewBody(), text: "x".repeat(4001) }, "text"],
+    [{ ...publicReviewBody(), destinationId: "Bad Slug" }, "destinationId"],
+    [{ ...publicReviewBody(), images: [123] }, "images.0"],
+    [{ ...publicReviewBody(), images: ["../escape"] }, "images.0"],
+    [{ ...publicReviewBody(), images: new Array(9).fill("reviews-photo") }, "images"],
+  ];
+  for (const [body, path] of invalidBodies) {
+    const response = await submit(body);
+    assert.equal(response.status, 400, path);
+    assert.equal(response.body.error.code, "VALIDATION_ERROR", path);
+    assert.ok(
+      response.body.error.details.some((issue) => issue.path === path),
+      `expected an issue at ${path}: ${JSON.stringify(response.body.error.details)}`,
+    );
+  }
+
+  // References are checked against Firestore before anything is stored.
+  const unknownDestination = await submit({ ...publicReviewBody(), destinationId: "not-real" });
+  assert.equal(unknownDestination.status, 400);
+  assert.equal(unknownDestination.body.error.message, "Review validation failed.");
+  assert.deepEqual(unknownDestination.body.error.details, [
+    { path: "destinationId", message: 'Destination "not-real" does not exist.' },
+  ]);
+
+  // Photos must be review photos uploaded through the public upload route: site
+  // artwork and unknown keys are both refused.
+  for (const key of ["kashmir", "reviews-missing-key"]) {
+    const foreignPhoto = await submit({ ...publicReviewBody(), images: [key] });
+    assert.equal(foreignPhoto.status, 400, key);
+    assert.equal(foreignPhoto.body.error.code, "VALIDATION_ERROR", key);
+    assert.deepEqual(foreignPhoto.body.error.details, [
+      {
+        path: "images.0",
+        message: "Review photos must be uploaded through the review photo upload first.",
+      },
+    ]);
+  }
+});
+
+test("public review submissions accept a custom destination without creating a destination record", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    const submit = (body) => request("/api/reviews", { method: "POST", token: VISITOR_TOKEN, body });
+    const { destinationId: _listed, ...reviewWithoutDestination } = publicReviewBody();
+    const destinationsBefore = fake.ids("destinations");
+
+    const created = await submit({
+      ...reviewWithoutDestination,
+      customDestination: "  Japan  ",
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    // The public caller still receives only its receipt.
+    assert.deepEqual(Object.keys(created.body.data).sort(), ["createdAt", "id", "status"]);
+
+    const id = created.body.data.id;
+    const stored = fake.document("reviews", id);
+    assert.equal(stored.customDestination, "Japan");
+    // A custom destination is never stored as a destination slug or id.
+    assert.equal(stored.destinationId, "");
+    assert.equal(stored.status, "pending");
+    // No destination record is invented for the traveller's text.
+    assert.deepEqual(fake.ids("destinations"), destinationsBefore);
+
+    const crmPending = await request("/api/crm/reviews", { token: ADMIN_TOKEN });
+    assert.equal(crmPending.status, 200);
+    assert.equal(crmPending.body.data[0].customDestination, "Japan");
+
+    // Approving keeps the custom destination and publishes it to the website.
+    const approved = await request(`/api/crm/reviews/${id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "published" },
+    });
+    assert.equal(approved.status, 200);
+    assert.equal(approved.body.data.customDestination, "Japan");
+    const publicList = await request("/api/reviews");
+    assert.equal(publicList.status, 200);
+    assert.equal(publicList.body.data[0].id, id);
+    assert.equal(publicList.body.data[0].customDestination, "Japan");
+    assert.equal(publicList.body.data[0].destinationId, "");
+
+    // Blank, over-long, ambiguous and missing destination choices are rejected.
+    const blank = await submit({ ...reviewWithoutDestination, customDestination: "   " });
+    assert.equal(blank.status, 400);
+    assert.equal(blank.body.error.details[0].path, "customDestination");
+    assert.equal(blank.body.error.details[0].message, "Enter your destination.");
+
+    const tooLong = await submit({
+      ...reviewWithoutDestination,
+      customDestination: "x".repeat(121),
+    });
+    assert.equal(tooLong.status, 400);
+    assert.equal(tooLong.body.error.details[0].path, "customDestination");
+
+    const conflicting = await submit({
+      ...publicReviewBody(),
+      customDestination: "Japan",
+    });
+    assert.equal(conflicting.status, 400);
+    assert.equal(conflicting.body.error.details[0].path, "customDestination");
+
+    const missing = await submit(reviewWithoutDestination);
+    assert.equal(missing.status, 400);
+    assert.equal(missing.body.error.details[0].path, "destinationId");
+
+    // A CRM edit cannot create an ambiguous destination pair either.
+    const conflictPatch = await request(`/api/crm/reviews/${id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { destinationId: "kashmir" },
+    });
+    assert.equal(conflictPatch.status, 400);
+    assert.equal(conflictPatch.body.error.code, "VALIDATION_ERROR");
+    assert.equal(conflictPatch.body.error.details[0].path, "customDestination");
+
+    // Switching to a listed destination clears the custom one in a single edit.
+    const switched = await request(`/api/crm/reviews/${id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { destinationId: "kashmir", customDestination: "" },
+    });
+    assert.equal(switched.status, 200);
+    assert.equal(switched.body.data.destinationId, "kashmir");
+    assert.equal(switched.body.data.customDestination, "");
+
+    // Records stored before customDestination existed still load and publish.
+    const legacy = fake.document("reviews", id);
+    legacy.destinationId = "maldives";
+    delete legacy.customDestination;
+    await fake.db.collection("reviews").doc(id).set(legacy);
+    const legacyList = await request("/api/reviews");
+    assert.equal(legacyList.status, 200);
+    assert.equal(legacyList.body.data[0].id, id);
+    assert.equal(legacyList.body.data[0].destinationId, "maldives");
+  });
+});
+
+test("public review photos upload to R2 under the reviews folder and attach to a review", async () => {
+  const storage = createFakeMediaStorage();
+  await withServer({ mediaStorage: storage }, async ({ request, fake }) => {
+    const upload = (query, options = {}) =>
+      request(`/api/reviews/images?${query}`, {
+        method: "POST", token: VISITOR_TOKEN,
+        headers: { "Content-Type": "image/png" },
+        body: PNG_BYTES,
+        ...options,
+      });
+
+    const uploaded = await upload("filename=Beach%20Day.PNG");
+    assert.equal(uploaded.status, 201);
+    // The public caller receives the media key only; the folder, media key and R2
+    // object key are all generated by the server.
+    assert.deepEqual(Object.keys(uploaded.body.data).sort(), ["key", "url"]);
+    assert.match(uploaded.body.data.key, /^reviews-beach-day-[a-f0-9]{8}$/);
+
+    const media = fake.document("media", uploaded.body.data.key);
+    assert.equal(media.kind, "image");
+    assert.equal(media.folder, "reviews");
+    assert.match(media.objectKey, /^media\/images\/reviews\/[a-f0-9-]+-beach-day\.png$/);
+    assert.equal(media.contentType, "image/png");
+    assert.equal(media.published, true);
+    assert.equal(uploaded.body.data.url, `${PUBLIC_BASE_URL}${media.objectKey}`);
+    const storedObject = storage.objects.get(media.objectKey);
+    assert.ok(storedObject);
+    assert.deepEqual([...storedObject.bytes], [...PNG_BYTES]);
+
+    // The uploaded photo is a normal media record, so the website can resolve it.
+    const publicMedia = await request(`/api/media/${uploaded.body.data.key}`);
+    assert.equal(publicMedia.status, 200);
+    assert.equal(publicMedia.body.data.url, uploaded.body.data.url);
+
+    // A review may reference the uploaded key; it stays pending until approved.
+    const created = await request("/api/reviews", {
+      method: "POST", token: VISITOR_TOKEN,
+      body: publicReviewBody({ images: [uploaded.body.data.key] }),
+    });
+    assert.equal(created.status, 201);
+    assert.deepEqual(fake.document("reviews", created.body.data.id).images, [
+      uploaded.body.data.key,
+    ]);
+    assert.deepEqual((await request("/api/reviews")).body.data, []);
+
+    await request(`/api/crm/reviews/${created.body.data.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { status: "published" },
+    });
+    const published = await request("/api/reviews");
+    assert.deepEqual(
+      published.body.data.map((review) => review.images),
+      [[uploaded.body.data.key]],
+    );
+
+    // Bytes, extension and content type are all validated before anything reaches R2.
+    const badMime = await upload("filename=a.png", { headers: { "Content-Type": "image/svg+xml" } });
+    assert.equal(badMime.status, 400);
+    const mismatchedExtension = await upload("filename=a.jpg");
+    assert.equal(mismatchedExtension.status, 400);
+    assert.equal(mismatchedExtension.body.error.details[0].path, "filename");
+    const missingFilename = await upload("");
+    assert.equal(missingFilename.status, 400);
+    assert.equal(missingFilename.body.error.details[0].path, "filename");
+    const disguised = await upload("filename=a.png", {
+      body: new TextEncoder().encode("<script>alert(1)</script>"),
+    });
+    assert.equal(disguised.status, 400);
+    assert.equal(disguised.body.error.details[0].path, "file");
+    assert.equal(storage.calls.puts, 1);
+  });
+
+  // Without R2 configured the upload is refused with a clear service error.
+  await withServer({}, async ({ request }) => {
+    const unavailable = await request("/api/reviews/images?filename=a.png", {
+      method: "POST",
+      token: VISITOR_TOKEN,
+      headers: { "Content-Type": "image/png" },
+      body: PNG_BYTES,
+    });
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.body.error.code, "SERVICE_UNAVAILABLE");
+  });
+});
+
+test("public review endpoint rejects malformed JSON and oversized bodies", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    const malformed = await request("/api/reviews", {
+      method: "POST", token: VISITOR_TOKEN,
+      body: "{not-json",
+    });
+    assert.equal(malformed.status, 400);
+    assert.equal(malformed.body.success, false);
+    assert.equal(malformed.body.error.code, "BAD_REQUEST");
+    assert.equal(malformed.body.error.message, "Request body must be valid JSON.");
+
+    const oversized = await request("/api/reviews", {
+      method: "POST", token: VISITOR_TOKEN,
+      body: publicReviewBody({ text: "x".repeat(20000) }),
+    });
+    assert.equal(oversized.status, 413);
+    assert.equal(oversized.body.success, false);
+    assert.equal(oversized.body.error.code, "BAD_REQUEST");
+    assert.equal(oversized.body.error.message, "Request body is too large.");
+
+    assert.equal(fake.counts.writes, 0);
+  });
+});
+
+test("public review endpoint rate limits submission floods", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const allowed = await request("/api/reviews", { method: "POST", token: VISITOR_TOKEN, body: publicReviewBody() });
+      assert.equal(allowed.status, 201, `submission ${attempt}`);
+    }
+
+    const limited = await request("/api/reviews", { method: "POST", token: VISITOR_TOKEN, body: publicReviewBody() });
+    assert.equal(limited.status, 429);
+    assert.equal(limited.body.success, false);
+    assert.equal(limited.body.error.code, "RATE_LIMITED");
+    assert.ok(Number(limited.headers.get("retry-after")) >= 1);
+    assert.equal(fake.ids("reviews").length, 5);
+  });
+});
+
+
+
+test("reviews protect referenced destinations and media from deletion", async () => {
+  const base = createBaseSeed();
+  const seed = {
+    ...base,
+    media: {
+      ...base.media,
+      "traveller-photo": {
+        key: "traveller-photo",
+        sourcePath: "src/assets/img/traveller.jpg",
+        objectKey: "media/site/traveller-photo/traveller.jpg",
+        url: null,
+      },
+    },
+    reviews: {
+      maldivesReview: reviewFixture({
+        id: "maldivesReview",
+        destinationId: "maldives",
+        images: ["traveller-photo"],
+      }),
+    },
+  };
+  await withServer({ seed }, async ({ request, fake }) => {
+    // Maldives has no packages but is still referenced by a review.
+    const blockedDestination = await request("/api/crm/destinations/maldives", {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(blockedDestination.status, 409);
+    assert.equal(blockedDestination.body.error.code, "CONFLICT");
+    assert.deepEqual(blockedDestination.body.error.details, {
+      reviews: ["reviews/maldivesReview"],
+    });
+    assert.ok(fake.document("destinations", "maldives"));
+
+    const blockedMedia = await request("/api/crm/media/traveller-photo", {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(blockedMedia.status, 409);
+    assert.equal(blockedMedia.body.error.code, "CONFLICT");
+    assert.deepEqual(blockedMedia.body.error.details, {
+      usages: ["reviews/maldivesReview (image)"],
+    });
+    assert.ok(fake.document("media", "traveller-photo"));
+
+    // Once the review is gone both deletes succeed.
+    assert.equal(
+      (
+        await request("/api/crm/reviews/maldivesReview", {
+          method: "DELETE",
+          token: ADMIN_TOKEN,
+        })
+      ).status,
+      200,
+    );
+    const deletedMedia = await request("/api/crm/media/traveller-photo", {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(deletedMedia.status, 200);
+    const deletedDestination = await request("/api/crm/destinations/maldives", {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(deletedDestination.status, 200);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 9: sales
+// ---------------------------------------------------------------------------
+
+function saleFixture(overrides = {}) {
+  return {
+    id: "sale-1",
+    customerName: "Aarav Mehta",
+    phone: "+91 90000 00001",
+    packageId: "kashmir-paradise-escape",
+    travelDate: "2027-01-12",
+    travellers: 4,
+    saleAmount: 120000,
+    advanceAmount: 30000,
+    remainingAmount: 90000,
+    saleDate: "2026-12-07",
+    source: "Website enquiry",
+    notes: "Deposit collected.",
+    paymentStatus: "Partially Paid",
+    createdAt: "2026-12-07T10:00:00.000Z",
+    updatedAt: "2026-12-07T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+test("CRM sale CRUD derives balances and validates amounts, dates and references", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    const anonymous = await request("/api/crm/sales");
+    assert.equal(anonymous.status, 401);
+    const forbidden = await request("/api/crm/sales", { token: "user-token" });
+    assert.equal(forbidden.status, 403);
+
+    // Sales are internal business records: there is no public API.
+    assert.equal((await request("/api/sales")).status, 404);
+
+    const empty = await request("/api/crm/sales", { token: ADMIN_TOKEN });
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.data, []);
+
+    const payload = {
+      customerName: "  Aarav Mehta  ",
+      phone: "+91 90000 00001",
+      packageId: "kashmir-paradise-escape",
+      travelDate: "2027-01-12",
+      travellers: 4,
+      saleAmount: 120000,
+      advanceAmount: 30000,
+      saleDate: "2026-12-07",
+      source: "Website enquiry",
+      notes: "Deposit collected.",
+    };
+    const created = await request("/api/crm/sales", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: payload,
+    });
+    assert.equal(created.status, 201);
+    const sale = created.body.data;
+    assert.match(sale.id, /^sale-[0-9a-f-]{36}$/);
+    assert.equal(sale.customerName, "Aarav Mehta");
+    assert.equal(sale.remainingAmount, 90000);
+    assert.equal(sale.paymentStatus, "Partially Paid");
+    assert.equal(typeof sale.createdAt, "string");
+    assert.equal(typeof sale.updatedAt, "string");
+    const stored = fake.document("sales", sale.id);
+    assert.equal(stored.remainingAmount, 90000);
+    assert.equal(stored.packageId, "kashmir-paradise-escape");
+
+    // Optional fields fall back to documented defaults; nothing paid yet.
+    const minimal = await request("/api/crm/sales", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: {
+        customerName: "Diya Sharma",
+        phone: "9000000002",
+        packageId: "dubai-draft-package",
+        travelDate: "2027-03-04",
+        saleAmount: 45000,
+        saleDate: "2026-12-08",
+      },
+    });
+    assert.equal(minimal.status, 201);
+    assert.equal(minimal.body.data.travellers, 1);
+    assert.equal(minimal.body.data.advanceAmount, 0);
+    assert.equal(minimal.body.data.remainingAmount, 45000);
+    assert.equal(minimal.body.data.paymentStatus, "Pending");
+    assert.equal(minimal.body.data.source, "");
+    assert.equal(minimal.body.data.notes, "");
+
+    // An advance covering the full total marks the sale Paid.
+    const paid = await request("/api/crm/sales", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: { ...payload, saleAmount: 50000, advanceAmount: 50000 },
+    });
+    assert.equal(paid.status, 201);
+    assert.equal(paid.body.data.remainingAmount, 0);
+    assert.equal(paid.body.data.paymentStatus, "Paid");
+
+    // Invalid bodies are rejected before any write happens.
+    const writesBefore = fake.counts.writes;
+    const invalidBodies = [
+      [{ ...payload, customerName: "   " }, "customerName"],
+      [{ ...payload, phone: "call me" }, "phone"],
+      [{ ...payload, phone: "123" }, "phone"],
+      [{ ...payload, packageId: "not-a-package" }, "packageId"],
+      [{ ...payload, packageId: "Bad Slug" }, "packageId"],
+      [{ ...payload, travelDate: "" }, "travelDate"],
+      [{ ...payload, travelDate: "12-01-2027" }, "travelDate"],
+      [{ ...payload, travelDate: "2027-02-31" }, "travelDate"],
+      [{ ...payload, saleDate: "2026-13-01" }, "saleDate"],
+      [{ ...payload, travellers: 0 }, "travellers"],
+      [{ ...payload, travellers: 101 }, "travellers"],
+      [{ ...payload, travellers: 2.5 }, "travellers"],
+      [{ ...payload, travellers: "4" }, "travellers"],
+      [{ ...payload, saleAmount: 0 }, "saleAmount"],
+      [{ ...payload, saleAmount: 1500.5 }, "saleAmount"],
+      [{ ...payload, advanceAmount: -1 }, "advanceAmount"],
+      [{ ...payload, advanceAmount: 120001 }, "advanceAmount"],
+      [{ ...payload, notes: "x".repeat(2001) }, "notes"],
+    ];
+    for (const [body, path] of invalidBodies) {
+      const response = await request("/api/crm/sales", {
+        method: "POST",
+        token: ADMIN_TOKEN,
+        body,
+      });
+      assert.equal(response.status, 400, path);
+      assert.equal(response.body.error.code, "VALIDATION_ERROR", path);
+      assert.ok(
+        response.body.error.details.some((issue) => issue.path === path),
+        `expected an issue at ${path}: ${JSON.stringify(response.body.error.details)}`,
+      );
+    }
+
+    // Server-owned and derived fields are rejected, never trusted.
+    for (const [body, path] of [
+      [{ ...payload, id: "sale-custom" }, "id"],
+      [{ ...payload, remainingAmount: 1 }, "remainingAmount"],
+      [{ ...payload, paymentStatus: "Paid" }, "paymentStatus"],
+      [{ ...payload, createdAt: "2026-01-01T00:00:00.000Z" }, "createdAt"],
+    ]) {
+      const response = await request("/api/crm/sales", {
+        method: "POST",
+        token: ADMIN_TOKEN,
+        body,
+      });
+      assert.equal(response.status, 400, path);
+      assert.ok(
+        response.body.error.details.some((issue) => issue.path === path),
+        `expected an issue at ${path}: ${JSON.stringify(response.body.error.details)}`,
+      );
+    }
+    assert.equal(fake.counts.writes, writesBefore);
+
+    // Paying the balance in full flips the derived status.
+    const settled = await request(`/api/crm/sales/${sale.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { advanceAmount: 120000 },
+    });
+    assert.equal(settled.status, 200);
+    assert.equal(settled.body.data.advanceAmount, 120000);
+    assert.equal(settled.body.data.remainingAmount, 0);
+    assert.equal(settled.body.data.paymentStatus, "Paid");
+    assert.equal(settled.body.data.createdAt, sale.createdAt);
+    assert.equal(settled.body.data.customerName, "Aarav Mehta");
+
+    // Editing details recomputes the balance from the stored amounts.
+    const edited = await request(`/api/crm/sales/${sale.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { customerName: "  Aarav Mehta Jr  ", travellers: 6, saleAmount: 150000 },
+    });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.body.data.customerName, "Aarav Mehta Jr");
+    assert.equal(edited.body.data.travellers, 6);
+    assert.equal(edited.body.data.remainingAmount, 30000);
+    assert.equal(edited.body.data.paymentStatus, "Partially Paid");
+
+    // Patches that would push the advance past the total are rejected both ways.
+    const combinedOverAdvance = await request(`/api/crm/sales/${sale.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { saleAmount: 100000, advanceAmount: 120000 },
+    });
+    assert.equal(combinedOverAdvance.status, 400);
+    assert.equal(combinedOverAdvance.body.error.details[0].path, "advanceAmount");
+
+    const advanceAboveStoredTotal = await request(`/api/crm/sales/${sale.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { advanceAmount: 200000 },
+    });
+    assert.equal(advanceAboveStoredTotal.status, 400);
+    assert.equal(advanceAboveStoredTotal.body.error.details[0].path, "advanceAmount");
+
+    const totalBelowStoredAdvance = await request(`/api/crm/sales/${sale.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { saleAmount: 100000 },
+    });
+    assert.equal(totalBelowStoredAdvance.status, 400);
+    assert.equal(totalBelowStoredAdvance.body.error.details[0].path, "advanceAmount");
+
+    const emptyPatch = await request(`/api/crm/sales/${sale.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: {},
+    });
+    assert.equal(emptyPatch.status, 400);
+
+    const derivedPatch = await request(`/api/crm/sales/${sale.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { remainingAmount: 0 },
+    });
+    assert.equal(derivedPatch.status, 400);
+    assert.equal(derivedPatch.body.error.details[0].path, "remainingAmount");
+
+    const danglingPatch = await request(`/api/crm/sales/${sale.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { packageId: "not-a-package" },
+    });
+    assert.equal(danglingPatch.status, 400);
+    assert.equal(danglingPatch.body.error.details[0].path, "packageId");
+
+    // The rejected patches left the stored record untouched.
+    const fetched = await request(`/api/crm/sales/${sale.id}`, { token: ADMIN_TOKEN });
+    assert.equal(fetched.status, 200);
+    assert.equal(fetched.body.data.saleAmount, 150000);
+    assert.equal(fetched.body.data.advanceAmount, 120000);
+
+    const invalidId = await request("/api/crm/sales/Bad%20Id", { token: ADMIN_TOKEN });
+    assert.equal(invalidId.status, 400);
+
+    const missing = await request("/api/crm/sales/sale-missing", {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { notes: "Nothing here" },
+    });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.code, "NOT_FOUND");
+
+    const deleted = await request(`/api/crm/sales/${sale.id}`, {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.body.data.id, sale.id);
+    assert.equal(fake.document("sales", sale.id), undefined);
+    assert.equal(
+      (await request(`/api/crm/sales/${sale.id}`, { token: ADMIN_TOKEN })).status,
+      404,
+    );
+  });
+});
+
+test("CRM sales list newest sale date first and keep stored balances", async () => {
+  const seed = {
+    ...createBaseSeed(),
+    sales: {
+      older: saleFixture({
+        id: "older",
+        saleDate: "2026-10-01",
+        createdAt: "2026-10-01T09:00:00.000Z",
+      }),
+      newer: saleFixture({
+        id: "newer",
+        saleDate: "2026-12-15",
+        advanceAmount: 120000,
+        remainingAmount: 0,
+        paymentStatus: "Paid",
+        createdAt: "2026-12-15T09:00:00.000Z",
+      }),
+      sameDayLater: saleFixture({
+        id: "sameDayLater",
+        saleDate: "2026-12-15",
+        advanceAmount: 0,
+        remainingAmount: 120000,
+        paymentStatus: "Pending",
+        createdAt: "2026-12-15T12:00:00.000Z",
+      }),
+    },
+  };
+  await withServer({ seed }, async ({ request }) => {
+    const list = await request("/api/crm/sales", { token: ADMIN_TOKEN });
+    assert.equal(list.status, 200);
+    assert.deepEqual(
+      list.body.data.map((sale) => sale.id),
+      ["sameDayLater", "newer", "older"],
+    );
+    assert.deepEqual(list.body.data[2], saleFixture({ id: "older", saleDate: "2026-10-01", createdAt: "2026-10-01T09:00:00.000Z" }));
+    assert.equal(list.body.data[0].paymentStatus, "Pending");
+    assert.equal(list.body.data[1].paymentStatus, "Paid");
+
+    const one = await request("/api/crm/sales/newer", { token: ADMIN_TOKEN });
+    assert.equal(one.status, 200);
+    assert.equal(one.body.data.remainingAmount, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 10: payments
+// ---------------------------------------------------------------------------
+
+function paymentFixture(overrides = {}) {
+  return {
+    id: "payment-1",
+    saleId: "sale-1",
+    amount: 25000,
+    method: "UPI",
+    paymentDate: "2026-12-10",
+    reference: "UTR-20261210",
+    notes: "",
+    createdAt: "2026-12-10T10:00:00.000Z",
+    updatedAt: "2026-12-10T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+/** Seed used by the payments CRUD test: an open sale, a second open sale and a fully paid one. */
+function createPaymentsSeed() {
+  return {
+    ...createBaseSeed(),
+    sales: {
+      "sale-1": saleFixture(),
+      "sale-2": saleFixture({
+        id: "sale-2",
+        customerName: "Diya Sharma",
+        saleAmount: 40000,
+        advanceAmount: 0,
+        remainingAmount: 40000,
+        paymentStatus: "Pending",
+      }),
+      "sale-paid": saleFixture({
+        id: "sale-paid",
+        customerName: "Kabir Singh",
+        saleAmount: 50000,
+        advanceAmount: 50000,
+        remainingAmount: 0,
+        paymentStatus: "Paid",
+      }),
+    },
+  };
+}
+
+test("CRM payment CRUD validates receipts against the sale balance and protects paid sales", async () => {
+  await withServer({ seed: createPaymentsSeed() }, async ({ request, fake }) => {
+    const anonymous = await request("/api/crm/payments");
+    assert.equal(anonymous.status, 401);
+    const forbidden = await request("/api/crm/payments", { token: "user-token" });
+    assert.equal(forbidden.status, 403);
+
+    // Payments are internal financial records: there is no public API.
+    assert.equal((await request("/api/payments")).status, 404);
+
+    const empty = await request("/api/crm/payments", { token: ADMIN_TOKEN });
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.data, []);
+
+    // sale-1: 120000 total, 30000 advance, so 90000 is outstanding.
+    const first = await request("/api/crm/payments", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: {
+        saleId: "sale-1",
+        amount: 25000,
+        method: "UPI",
+        paymentDate: "2026-12-10",
+        reference: "  UTR-20261210  ",
+        notes: "  Second instalment  ",
+      },
+    });
+    assert.equal(first.status, 201);
+    const receipt = first.body.data;
+    assert.match(receipt.id, /^payment-[0-9a-f-]{36}$/);
+    assert.equal(receipt.saleId, "sale-1");
+    assert.equal(receipt.amount, 25000);
+    assert.equal(receipt.method, "UPI");
+    assert.equal(receipt.paymentDate, "2026-12-10");
+    assert.equal(receipt.reference, "UTR-20261210");
+    assert.equal(receipt.notes, "Second instalment");
+    assert.equal(typeof receipt.createdAt, "string");
+    assert.equal(typeof receipt.updatedAt, "string");
+    assert.deepEqual(fake.document("payments", receipt.id), receipt);
+
+    // Optional fields fall back to documented defaults.
+    const minimal = await request("/api/crm/payments", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: { saleId: "sale-1", amount: 5000, paymentDate: "2026-12-11" },
+    });
+    assert.equal(minimal.status, 201);
+    const cash = minimal.body.data;
+    assert.equal(cash.method, "Bank transfer");
+    assert.equal(cash.reference, "");
+    assert.equal(cash.notes, "");
+
+    const valid = {
+      saleId: "sale-1",
+      amount: 1000,
+      method: "Cash",
+      paymentDate: "2026-12-12",
+      reference: "RCPT-1",
+      notes: "Balance",
+    };
+    const writesBefore = fake.counts.writes;
+    const missingAmount = { ...valid };
+    delete missingAmount.amount;
+    const missingSale = { ...valid };
+    delete missingSale.saleId;
+    const invalidBodies = [
+      [{ ...valid, saleId: "" }, "saleId"],
+      [{ ...valid, saleId: "sale missing" }, "saleId"],
+      [{ ...valid, saleId: "sale-missing" }, "saleId"],
+      [missingSale, "saleId"],
+      [{ ...valid, amount: 0 }, "amount"],
+      [{ ...valid, amount: -5 }, "amount"],
+      [{ ...valid, amount: 1500.5 }, "amount"],
+      [{ ...valid, amount: "5000" }, "amount"],
+      [missingAmount, "amount"],
+      [{ ...valid, method: "Bitcoin" }, "method"],
+      [{ ...valid, paymentDate: "" }, "paymentDate"],
+      [{ ...valid, paymentDate: "10-12-2026" }, "paymentDate"],
+      [{ ...valid, paymentDate: "2027-02-31" }, "paymentDate"],
+      [{ ...valid, reference: "x".repeat(121) }, "reference"],
+      [{ ...valid, notes: "x".repeat(2001) }, "notes"],
+    ];
+    for (const [body, path] of invalidBodies) {
+      const response = await request("/api/crm/payments", {
+        method: "POST",
+        token: ADMIN_TOKEN,
+        body,
+      });
+      assert.equal(response.status, 400, path);
+      assert.equal(response.body.error.code, "VALIDATION_ERROR", path);
+      assert.ok(
+        response.body.error.details.some((issue) => issue.path === path),
+        `expected an issue at ${path}: ${JSON.stringify(response.body.error.details)}`,
+      );
+    }
+
+    // Server-owned and derived fields are rejected, never trusted.
+    for (const [body, path] of [
+      [{ ...valid, id: "payment-custom" }, "id"],
+      [{ ...valid, status: "Paid" }, "status"],
+      [{ ...valid, remainingAmount: 0 }, "remainingAmount"],
+      [{ ...valid, createdAt: "2026-12-12T00:00:00.000Z" }, "createdAt"],
+    ]) {
+      const response = await request("/api/crm/payments", {
+        method: "POST",
+        token: ADMIN_TOKEN,
+        body,
+      });
+      assert.equal(response.status, 400, path);
+      assert.ok(
+        response.body.error.details.some((issue) => issue.path === path),
+        `expected an issue at ${path}: ${JSON.stringify(response.body.error.details)}`,
+      );
+    }
+    assert.equal(fake.counts.writes, writesBefore, "rejected payments must not write");
+
+    // sale-1 has 60000 left after the two receipts: one rupee more is rejected.
+    const overpaid = await request("/api/crm/payments", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: { saleId: "sale-1", amount: 60001, paymentDate: "2026-12-12" },
+    });
+    assert.equal(overpaid.status, 400);
+    assert.equal(overpaid.body.error.details[0].path, "amount");
+
+    const settled = await request("/api/crm/payments", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: { ...valid, amount: 60000, method: "Cheque" },
+    });
+    assert.equal(settled.status, 201);
+    const finalReceipt = settled.body.data;
+    assert.equal(finalReceipt.amount, 60000);
+
+    // The advance and earlier receipts count as received, so a settled sale accepts nothing more.
+    const blockedByAdvance = await request("/api/crm/payments", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: { saleId: "sale-paid", amount: 100, paymentDate: "2026-12-12" },
+    });
+    assert.equal(blockedByAdvance.status, 400);
+    assert.equal(blockedByAdvance.body.error.details[0].path, "amount");
+
+    const blockedByReceipts = await request("/api/crm/payments", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: { saleId: "sale-1", amount: 1, paymentDate: "2026-12-12" },
+    });
+    assert.equal(blockedByReceipts.status, 400);
+    assert.equal(blockedByReceipts.body.error.details[0].path, "amount");
+
+    // An edit leaves its own amount out of the total: 90000 received, 60000 still allowed.
+    const shrunk = await request(`/api/crm/payments/${finalReceipt.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { amount: 59000 },
+    });
+    assert.equal(shrunk.status, 200);
+    assert.equal(shrunk.body.data.amount, 59000);
+    assert.equal(shrunk.body.data.createdAt, finalReceipt.createdAt);
+    assert.equal(shrunk.body.data.saleId, "sale-1");
+
+    const regrown = await request(`/api/crm/payments/${finalReceipt.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { amount: 60001 },
+    });
+    assert.equal(regrown.status, 400);
+    assert.equal(regrown.body.error.details[0].path, "amount");
+
+    const editedDetails = await request(`/api/crm/payments/${cash.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { method: "Card", reference: "  CARD-77  ", notes: "  Top-up  " },
+    });
+    assert.equal(editedDetails.status, 200);
+    assert.equal(editedDetails.body.data.amount, 5000);
+    assert.equal(editedDetails.body.data.method, "Card");
+    assert.equal(editedDetails.body.data.reference, "CARD-77");
+    assert.equal(editedDetails.body.data.notes, "Top-up");
+
+    const emptyPatch = await request(`/api/crm/payments/${cash.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: {},
+    });
+    assert.equal(emptyPatch.status, 400);
+
+    for (const [body, path] of [
+      [{ status: "Paid" }, "status"],
+      [{ id: "payment-other" }, "id"],
+      [{ saleId: "sale-missing" }, "saleId"],
+      [{ amount: 0 }, "amount"],
+      [{ method: "Bitcoin" }, "method"],
+    ]) {
+      const response = await request(`/api/crm/payments/${cash.id}`, {
+        method: "PATCH",
+        token: ADMIN_TOKEN,
+        body,
+      });
+      assert.equal(response.status, 400, path);
+      assert.equal(response.body.error.details[0].path, path);
+    }
+
+    // Moving a receipt to a settled sale is rejected as an overpayment.
+    const movedToSettled = await request(`/api/crm/payments/${cash.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { saleId: "sale-paid" },
+    });
+    assert.equal(movedToSettled.status, 400);
+    assert.equal(movedToSettled.body.error.details[0].path, "amount");
+
+    const movedToOpenSale = await request(`/api/crm/payments/${cash.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { saleId: "sale-2" },
+    });
+    assert.equal(movedToOpenSale.status, 200);
+    assert.equal(movedToOpenSale.body.data.saleId, "sale-2");
+
+    const missingPayment = await request("/api/crm/payments/payment-missing", {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { notes: "Nothing here" },
+    });
+    assert.equal(missingPayment.status, 404);
+    assert.equal(missingPayment.body.error.code, "NOT_FOUND");
+
+    const invalidId = await request("/api/crm/payments/Bad%20Id", { token: ADMIN_TOKEN });
+    assert.equal(invalidId.status, 400);
+
+    // sale-1 now holds 84000 in receipts plus its 30000 advance.
+    const belowReceipts = await request("/api/crm/sales/sale-1", {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { saleAmount: 100000 },
+    });
+    assert.equal(belowReceipts.status, 400);
+    assert.equal(belowReceipts.body.error.details[0].path, "saleAmount");
+
+    const saleWithPayments = await request("/api/crm/sales/sale-1", {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(saleWithPayments.status, 409);
+    assert.equal(saleWithPayments.body.error.code, "CONFLICT");
+    assert.deepEqual(
+      saleWithPayments.body.error.details.payments,
+      [`payments/${receipt.id}`, `payments/${finalReceipt.id}`].sort(),
+    );
+    assert.ok(fake.document("sales", "sale-1"));
+
+    const deleted = await request(`/api/crm/payments/${receipt.id}`, {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.body.data.id, receipt.id);
+    assert.equal(fake.document("payments", receipt.id), undefined);
+    assert.equal(
+      (await request(`/api/crm/payments/${receipt.id}`, { token: ADMIN_TOKEN })).status,
+      404,
+    );
+
+    // Removing the receipts unblocks deleting the sale.
+    for (const id of [finalReceipt.id, cash.id]) {
+      const response = await request(`/api/crm/payments/${id}`, {
+        method: "DELETE",
+        token: ADMIN_TOKEN,
+      });
+      assert.equal(response.status, 200);
+    }
+    const saleDeleted = await request("/api/crm/sales/sale-1", {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(saleDeleted.status, 200);
+
+    const emptied = await request("/api/crm/payments", { token: ADMIN_TOKEN });
+    assert.equal(emptied.status, 200);
+    assert.deepEqual(emptied.body.data, []);
+  });
+});
+
+test("CRM payments list newest payment date first and keep stored receipts", async () => {
+  const seed = {
+    ...createBaseSeed(),
+    payments: {
+      older: paymentFixture({
+        id: "older",
+        paymentDate: "2026-10-01",
+        createdAt: "2026-10-01T09:00:00.000Z",
+      }),
+      newer: paymentFixture({
+        id: "newer",
+        paymentDate: "2026-12-15",
+        method: "Card",
+        amount: 45000,
+        createdAt: "2026-12-15T09:00:00.000Z",
+      }),
+      sameDayLater: paymentFixture({
+        id: "sameDayLater",
+        saleId: "sale-2",
+        paymentDate: "2026-12-15",
+        createdAt: "2026-12-15T12:00:00.000Z",
+      }),
+    },
+  };
+  await withServer({ seed }, async ({ request }) => {
+    const list = await request("/api/crm/payments", { token: ADMIN_TOKEN });
+    assert.equal(list.status, 200);
+    assert.deepEqual(
+      list.body.data.map((payment) => payment.id),
+      ["sameDayLater", "newer", "older"],
+    );
+    assert.deepEqual(
+      list.body.data[2],
+      paymentFixture({
+        id: "older",
+        paymentDate: "2026-10-01",
+        createdAt: "2026-10-01T09:00:00.000Z",
+      }),
+    );
+    assert.equal(list.body.data[1].method, "Card");
+    assert.equal(list.body.data[1].amount, 45000);
+    assert.equal(list.body.data[0].saleId, "sale-2");
+
+    const one = await request("/api/crm/payments/newer", { token: ADMIN_TOKEN });
+    assert.equal(one.status, 200);
+    assert.equal(one.body.data.amount, 45000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 11: confirmed clients
+// ---------------------------------------------------------------------------
+
+function confirmedClientFixture(overrides = {}) {
+  return {
+    id: "client-1",
+    fullName: "Aarav Mehta",
+    phone: "+91 90000 00001",
+    email: "aarav@example.com",
+    address: "12 Marine Drive, Mumbai",
+    travellers: 4,
+    emergencyContact: "+91 90000 00009",
+    packageId: "kashmir-paradise-escape",
+    departureCity: "Mumbai",
+    startDate: "2027-01-12",
+    endDate: "2027-01-17",
+    days: 6,
+    nights: 5,
+    hotel: "Dal Lake houseboat",
+    transport: "Private cab",
+    pickup: "Srinagar airport",
+    inclusions: "Hotels & houseboat",
+    exclusions: "Airfare",
+    specialInstructions: "Late check-in",
+    notes: "Deposit collected.",
+    totalAmount: 120000,
+    advanceReceived: 30000,
+    remainingAmount: 90000,
+    paymentStatus: "Partially Paid",
+    documents: [{ id: "doc-1", name: "Kerala itinerary.pdf", kind: "Itinerary" }],
+    createdAt: "2026-12-07T10:00:00.000Z",
+    updatedAt: "2026-12-07T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+test("CRM confirmed client CRUD derives balances and validates amounts, dates and references", async () => {
+  await withServer({}, async ({ request, fake }) => {
+    const anonymous = await request("/api/crm/confirmed-clients");
+    assert.equal(anonymous.status, 401);
+    const forbidden = await request("/api/crm/confirmed-clients", { token: "user-token" });
+    assert.equal(forbidden.status, 403);
+
+    // Confirmed clients hold customer and payment details: there is no public API.
+    assert.equal((await request("/api/confirmed-clients")).status, 404);
+
+    const empty = await request("/api/crm/confirmed-clients", { token: ADMIN_TOKEN });
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.data, []);
+
+    const payload = {
+      fullName: "  Aarav Mehta  ",
+      phone: "+91 90000 00001",
+      email: "aarav@example.com",
+      address: "12 Marine Drive, Mumbai",
+      travellers: 4,
+      emergencyContact: "+91 90000 00009",
+      packageId: "kashmir-paradise-escape",
+      departureCity: "Mumbai",
+      startDate: "2027-01-12",
+      endDate: "2027-01-17",
+      days: 6,
+      nights: 5,
+      hotel: "Dal Lake houseboat",
+      transport: "Private cab",
+      pickup: "Srinagar airport",
+      inclusions: "Hotels & houseboat",
+      exclusions: "Airfare",
+      specialInstructions: "Late check-in",
+      notes: "Deposit collected.",
+      totalAmount: 120000,
+      advanceReceived: 30000,
+      documents: [{ id: "doc-1", name: "Kerala itinerary.pdf", kind: "Itinerary" }],
+    };
+    const created = await request("/api/crm/confirmed-clients", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: payload,
+    });
+    assert.equal(created.status, 201);
+    const client = created.body.data;
+    assert.match(client.id, /^client-[0-9a-f-]{36}$/);
+    assert.equal(client.fullName, "Aarav Mehta");
+    assert.equal(client.packageId, "kashmir-paradise-escape");
+    assert.equal(client.remainingAmount, 90000);
+    assert.equal(client.paymentStatus, "Partially Paid");
+    assert.equal(typeof client.createdAt, "string");
+    assert.equal(typeof client.updatedAt, "string");
+    assert.deepEqual(client.documents, [
+      { id: "doc-1", name: "Kerala itinerary.pdf", kind: "Itinerary" },
+    ]);
+    const stored = fake.document("confirmedClients", client.id);
+    assert.equal(stored.remainingAmount, 90000);
+    assert.equal(stored.paymentStatus, "Partially Paid");
+
+    // Optional fields fall back to documented defaults; nothing paid yet.
+    const minimal = await request("/api/crm/confirmed-clients", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: {
+        fullName: "Diya Sharma",
+        phone: "9000000002",
+        packageId: "dubai-draft-package",
+        startDate: "2027-03-04",
+        endDate: "2027-03-08",
+        totalAmount: 45000,
+      },
+    });
+    assert.equal(minimal.status, 201);
+    assert.equal(minimal.body.data.email, "");
+    assert.equal(minimal.body.data.address, "");
+    assert.equal(minimal.body.data.emergencyContact, "");
+    assert.equal(minimal.body.data.departureCity, "");
+    assert.equal(minimal.body.data.travellers, 1);
+    assert.equal(minimal.body.data.days, 1);
+    assert.equal(minimal.body.data.nights, 0);
+    assert.equal(minimal.body.data.hotel, "");
+    assert.equal(minimal.body.data.advanceReceived, 0);
+    assert.equal(minimal.body.data.remainingAmount, 45000);
+    assert.equal(minimal.body.data.paymentStatus, "Pending");
+    assert.deepEqual(minimal.body.data.documents, []);
+
+    // An advance covering the full total marks the client Paid.
+    const paid = await request("/api/crm/confirmed-clients", {
+      method: "POST",
+      token: ADMIN_TOKEN,
+      body: { ...payload, totalAmount: 50000, advanceReceived: 50000 },
+    });
+    assert.equal(paid.status, 201);
+    assert.equal(paid.body.data.remainingAmount, 0);
+    assert.equal(paid.body.data.paymentStatus, "Paid");
+
+    // Invalid bodies are rejected before any write happens.
+    const writesBefore = fake.counts.writes;
+    const invalidBodies = [
+      [{ ...payload, fullName: "   " }, "fullName"],
+      [{ ...payload, phone: "call me" }, "phone"],
+      [{ ...payload, phone: "123" }, "phone"],
+      [{ ...payload, email: "x".repeat(161) }, "email"],
+      [{ ...payload, emergencyContact: "x".repeat(41) }, "emergencyContact"],
+      [{ ...payload, packageId: "not-a-package" }, "packageId"],
+      [{ ...payload, packageId: "Bad Slug" }, "packageId"],
+      [{ ...payload, startDate: "" }, "startDate"],
+      [{ ...payload, startDate: "12-01-2027" }, "startDate"],
+      [{ ...payload, endDate: "2027-02-31" }, "endDate"],
+      [{ ...payload, endDate: "2027-01-11" }, "endDate"],
+      [{ ...payload, travellers: 0 }, "travellers"],
+      [{ ...payload, travellers: 101 }, "travellers"],
+      [{ ...payload, travellers: 2.5 }, "travellers"],
+      [{ ...payload, travellers: "4" }, "travellers"],
+      [{ ...payload, days: 0 }, "days"],
+      [{ ...payload, nights: -1 }, "nights"],
+      [{ ...payload, totalAmount: -1 }, "totalAmount"],
+      [{ ...payload, totalAmount: 1500.5 }, "totalAmount"],
+      [{ ...payload, advanceReceived: -1 }, "advanceReceived"],
+      [{ ...payload, advanceReceived: 120001 }, "advanceReceived"],
+      [{ ...payload, notes: "x".repeat(2001) }, "notes"],
+      [
+        {
+          ...payload,
+          documents: Array.from({ length: 21 }, (_, index) => ({
+            id: `doc-${index}`,
+            name: `Doc ${index}.pdf`,
+            kind: "Other",
+          })),
+        },
+        "documents",
+      ],
+      [{ ...payload, documents: [{ id: "doc-1", name: "", kind: "Itinerary" }] }, "documents"],
+    ];
+    for (const [body, path] of invalidBodies) {
+      const response = await request("/api/crm/confirmed-clients", {
+        method: "POST",
+        token: ADMIN_TOKEN,
+        body,
+      });
+      assert.equal(response.status, 400, path);
+      assert.equal(response.body.error.code, "VALIDATION_ERROR", path);
+      assert.ok(
+        response.body.error.details.some((issue) => issue.path.startsWith(path)),
+        `expected an issue at ${path}: ${JSON.stringify(response.body.error.details)}`,
+      );
+    }
+
+    // Server-owned and derived fields are rejected, never trusted.
+    for (const [body, path] of [
+      [{ ...payload, id: "client-custom" }, "id"],
+      [{ ...payload, remainingAmount: 1 }, "remainingAmount"],
+      [{ ...payload, paymentStatus: "Paid" }, "paymentStatus"],
+      [{ ...payload, createdAt: "2026-01-01T00:00:00.000Z" }, "createdAt"],
+    ]) {
+      const response = await request("/api/crm/confirmed-clients", {
+        method: "POST",
+        token: ADMIN_TOKEN,
+        body,
+      });
+      assert.equal(response.status, 400, path);
+      assert.ok(
+        response.body.error.details.some((issue) => issue.path === path),
+        `expected an issue at ${path}: ${JSON.stringify(response.body.error.details)}`,
+      );
+    }
+    assert.equal(fake.counts.writes, writesBefore);
+
+    // Paying the balance in full flips the derived status.
+    const paidPatch = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { advanceReceived: 120000 },
+    });
+    assert.equal(paidPatch.status, 200);
+    assert.equal(paidPatch.body.data.remainingAmount, 0);
+    assert.equal(paidPatch.body.data.paymentStatus, "Paid");
+
+    // Raising only the total re-derives the balance from the stored advance.
+    const raisedTotal = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { totalAmount: 150000 },
+    });
+    assert.equal(raisedTotal.status, 200);
+    assert.equal(raisedTotal.body.data.advanceReceived, 120000);
+    assert.equal(raisedTotal.body.data.remainingAmount, 30000);
+    assert.equal(raisedTotal.body.data.paymentStatus, "Partially Paid");
+
+    // Rejected patches: merged amounts, merged dates, empty body, derived fields, dangling refs.
+    const advanceAboveStoredTotal = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { advanceReceived: 150001 },
+    });
+    assert.equal(advanceAboveStoredTotal.status, 400);
+    assert.equal(advanceAboveStoredTotal.body.error.details[0].path, "advanceReceived");
+
+    const totalBelowStoredAdvance = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { totalAmount: 100000 },
+    });
+    assert.equal(totalBelowStoredAdvance.status, 400);
+    assert.equal(totalBelowStoredAdvance.body.error.details[0].path, "advanceReceived");
+
+    const endBeforeStoredStart = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { endDate: "2027-01-01" },
+    });
+    assert.equal(endBeforeStoredStart.status, 400);
+    assert.equal(endBeforeStoredStart.body.error.details[0].path, "endDate");
+
+    const emptyPatch = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: {},
+    });
+    assert.equal(emptyPatch.status, 400);
+
+    const derivedPatch = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { remainingAmount: 0 },
+    });
+    assert.equal(derivedPatch.status, 400);
+    assert.equal(derivedPatch.body.error.details[0].path, "remainingAmount");
+
+    const danglingPatch = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { packageId: "not-a-package" },
+    });
+    assert.equal(danglingPatch.status, 400);
+    assert.equal(danglingPatch.body.error.details[0].path, "packageId");
+
+    // The rejected patches left the stored record untouched.
+    const fetched = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(fetched.status, 200);
+    assert.equal(fetched.body.data.totalAmount, 150000);
+    assert.equal(fetched.body.data.advanceReceived, 120000);
+
+    const invalidId = await request("/api/crm/confirmed-clients/Bad%20Id", {
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(invalidId.status, 400);
+
+    const missing = await request("/api/crm/confirmed-clients/client-missing", {
+      method: "PATCH",
+      token: ADMIN_TOKEN,
+      body: { notes: "Nothing here" },
+    });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.code, "NOT_FOUND");
+
+    const deleted = await request(`/api/crm/confirmed-clients/${client.id}`, {
+      method: "DELETE",
+      token: ADMIN_TOKEN,
+    });
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.body.data.id, client.id);
+    assert.equal(fake.document("confirmedClients", client.id), undefined);
+    assert.equal(
+      (await request(`/api/crm/confirmed-clients/${client.id}`, { token: ADMIN_TOKEN })).status,
+      404,
+    );
+  });
+});
+
+test("CRM confirmed clients list newest start date first and keep stored details", async () => {
+  const seed = {
+    ...createBaseSeed(),
+    confirmedClients: {
+      older: confirmedClientFixture({
+        id: "older",
+        startDate: "2026-11-02",
+        endDate: "2026-11-06",
+        createdAt: "2026-10-01T09:00:00.000Z",
+      }),
+      newer: confirmedClientFixture({
+        id: "newer",
+        startDate: "2027-02-14",
+        endDate: "2027-02-19",
+        advanceReceived: 120000,
+        remainingAmount: 0,
+        paymentStatus: "Paid",
+        createdAt: "2026-12-15T09:00:00.000Z",
+      }),
+      sameDayLater: confirmedClientFixture({
+        id: "sameDayLater",
+        startDate: "2027-02-14",
+        endDate: "2027-02-16",
+        advanceReceived: 0,
+        remainingAmount: 120000,
+        paymentStatus: "Pending",
+        documents: [],
+        createdAt: "2026-12-15T12:00:00.000Z",
+      }),
+    },
+  };
+  await withServer({ seed }, async ({ request }) => {
+    const list = await request("/api/crm/confirmed-clients", { token: ADMIN_TOKEN });
+    assert.equal(list.status, 200);
+    assert.deepEqual(
+      list.body.data.map((client) => client.id),
+      ["sameDayLater", "newer", "older"],
+    );
+    assert.equal(list.body.data[0].paymentStatus, "Pending");
+    assert.equal(list.body.data[1].paymentStatus, "Paid");
+    assert.deepEqual(
+      list.body.data[2],
+      confirmedClientFixture({
+        id: "older",
+        startDate: "2026-11-02",
+        endDate: "2026-11-06",
+        createdAt: "2026-10-01T09:00:00.000Z",
+      }),
+    );
+
+    const one = await request("/api/crm/confirmed-clients/newer", { token: ADMIN_TOKEN });
+    assert.equal(one.status, 200);
+    assert.equal(one.body.data.remainingAmount, 0);
+    assert.equal(one.body.data.packageId, "kashmir-paradise-escape");
+  });
+});

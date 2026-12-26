@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { sendSuccess } from "../../http/responses.js";
 import { parseBody, parseParams } from "../../http/validate.js";
+import { getAuthContext } from "../../middleware/authenticate.js";
 import {
   createEnquirySchema,
   enquiryParamsSchema,
@@ -11,10 +12,11 @@ import type { EnquiriesService } from "./enquiries.service.js";
 
 export function createEnquiriesController(service: EnquiriesService) {
   return {
-    /** Public website submission; responds with the receipt only. */
+    /** Authenticated website submission; responds with the receipt only. */
     async submitPublic(req: Request, res: Response): Promise<void> {
       const input = parseBody(submitEnquirySchema, req);
-      sendSuccess(res, await service.submit(input), 201);
+      const identity = getAuthContext(req);
+      sendSuccess(res, await service.submit(input, identity), 201);
     },
 
     async listAll(_req: Request, res: Response): Promise<void> {

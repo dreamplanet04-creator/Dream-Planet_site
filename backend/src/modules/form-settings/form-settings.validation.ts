@@ -24,6 +24,14 @@ function issuePath(field: FormField): string {
 }
 
 /**
+ * Configured questions that ask where the visitor wants to go (`destination`,
+ * `Preferred destination`, the group form's `packageOrDestination`, ...).
+ */
+function isDestinationField(field: FormField): boolean {
+  return /destination/i.test(field.key) || /destination/i.test(field.label);
+}
+
+/**
  * Maps an enquiry type onto the form document ID that configures it. Types
  * without a dedicated form (`Custom trip`, `Package enquiry`, `Contact`,
  * `Callback`) fall back to the `general` form in the service.
@@ -76,6 +84,12 @@ export function validateEnquiryAgainstForm(
       byLabel.get(normalize(field.label)) ?? byLabel.get(normalize(field.key)) ?? "";
     const coreValue = CORE_KEYS.has(field.key) ? topLevelValue(input, field.key).trim() : "";
     const value = (coreValue || submittedValue).trim();
+    const customDestination = (input.customDestination ?? "").trim();
+
+    // A destination typed in by the visitor answers the destination question even
+    // when the configured select only lists fixed options, so it is never held to
+    // the option list or reported as missing.
+    if (customDestination.length > 0 && isDestinationField(field)) continue;
 
     if (field.required && value.length === 0) {
       issues.push({ path: issuePath(field), message: `${field.label} is required.` });

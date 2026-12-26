@@ -8,8 +8,15 @@ export const COLLECTIONS = {
   departureCities: "departureCities",
   media: "media",
   enquiries: "enquiries",
+  reviews: "reviews",
+  sales: "sales",
+  payments: "payments",
+  confirmedClients: "confirmedClients",
   formSettings: "formSettings",
+  settings: "settings",
   admins: "admins",
+  visitorEvents: "visitorEvents",
+  visitorUsers: "visitorUsers",
 } as const;
 
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];

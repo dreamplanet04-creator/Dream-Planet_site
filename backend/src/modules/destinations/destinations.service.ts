@@ -128,6 +128,13 @@ export function createDestinationsService(
           { packages },
         );
       }
+      const reviews = await references.reviewsUsingDestination(slug);
+      if (reviews.length > 0) {
+        throw ApiError.conflict(
+          `Destination "${slug}" is still used by review(s): ${reviews.join(", ")}.`,
+          { reviews },
+        );
+      }
       await store.remove(slug);
       return existing;
     },

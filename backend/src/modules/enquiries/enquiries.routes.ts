@@ -1,4 +1,10 @@
-import express, { Router, type NextFunction, type Request, type Response } from "express";
+import express, {
+  Router,
+  type NextFunction,
+  type Request,
+  type RequestHandler,
+  type Response,
+} from "express";
 import { errorBody } from "../../http/responses.js";
 import { createRateLimiter } from "../../middleware/rate-limit.js";
 import { createEnquiriesController } from "./enquiries.controller.js";
@@ -32,21 +38,29 @@ function publicBodyErrors(
 }
 
 /**
- * Public submission endpoint (`POST /api/enquiries`). Mounted before the
+ * Website submission endpoint (`POST /api/enquiries`). Only signed-in Website
+ * travellers with a verified Firebase ID token may submit. Mounted before the
  * app-wide JSON parser so its own smaller body limit applies, with a per-IP
  * rate limit in front to stop form flooding.
  */
 export function createEnquiriesPublicRouter(
   service: EnquiriesService,
-  options: { rateLimit?: { max: number; windowMs: number } } = {},
+  options: {
+    authenticate: RequestHandler;
+    rateLimit?: { max: number; windowMs: number };
+  },
 ): Router {
   const controller = createEnquiriesController(service);
   const rateLimit = options.rateLimit ?? DEFAULT_ENQUIRY_RATE_LIMIT;
   const router = Router();
 
   router.use(createRateLimiter({ max: rateLimit.max, windowMs: rateLimit.windowMs }));
-  router.use(express.json({ limit: PUBLIC_ENQUIRY_BODY_LIMIT }));
-  router.post("/", controller.submitPublic);
+  router.post(
+    "/",
+    options.authenticate,
+    express.json({ limit: PUBLIC_ENQUIRY_BODY_LIMIT }),
+    controller.submitPublic,
+  );
   router.use(publicBodyErrors);
 
   return router;

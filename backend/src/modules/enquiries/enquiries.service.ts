@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
 import { ApiError } from "../../http/api-error.js";
 import type { ValidationIssue } from "../../http/validate.js";
+import type { AuthContext } from "../../middleware/authenticate.js";
 import { COLLECTIONS } from "../../services/collections.js";
 import { createCollectionStore } from "../../services/firestore.service.js";
 import {
@@ -11,6 +12,7 @@ import {
 import { createFormSettingsService } from "../form-settings/form-settings.service.js";
 import {
   enquiryDocumentSchema,
+  hasConflictingDestinations,
   type CreateEnquiryInput,
   type EnquiryDocument,
   type EnquiryReceipt,
@@ -24,6 +26,7 @@ type EnquiryFields = {
   phone: string;
   email?: string;
   destinationId?: string;
+  customDestination?: string;
   packageId?: string;
   departureCityId?: string;
   status?: EnquiryDocument["status"];
@@ -31,6 +34,8 @@ type EnquiryFields = {
   fields?: EnquiryDocument["fields"];
   notes?: EnquiryDocument["notes"];
   followUpDate?: string;
+  submittedByUid?: string;
+  submittedByEmail?: string;
 };
 
 function newEnquiryId(): string {
@@ -97,13 +102,14 @@ export function createEnquiriesService(
   }
 
   function buildDocument(id: string, submittedAt: string, input: EnquiryFields): EnquiryDocument {
-    return {
+    const document: EnquiryDocument = {
       id,
       type: input.type,
       name: input.name,
       phone: input.phone,
       email: input.email ?? "",
       destinationId: input.destinationId ?? "",
+      customDestination: input.customDestination ?? "",
       packageId: input.packageId ?? "",
       departureCityId: input.departureCityId ?? "",
       status: input.status ?? "New",
@@ -113,9 +119,20 @@ export function createEnquiriesService(
       followUpDate: input.followUpDate ?? "",
       submittedAt,
     };
+    if (input.submittedByUid) document.submittedByUid = input.submittedByUid;
+    if (input.submittedByEmail) document.submittedByEmail = input.submittedByEmail;
+    return document;
   }
 
   async function persistNew(fields: EnquiryFields): Promise<EnquiryDocument> {
+    if (hasConflictingDestinations(fields)) {
+      throw ApiError.validation("Enquiry validation failed.", [
+        {
+          path: "customDestination",
+          message: "Choose either an existing destination or a custom destination, not both.",
+        },
+      ]);
+    }
     await validateReferences(fields);
     const id = newEnquiryId();
     const submittedAt = new Date().toISOString();
@@ -127,7 +144,7 @@ export function createEnquiriesService(
      * Public website submission. Ids, timestamps and workflow fields are always
      * generated on the server; only the receipt is returned to the caller.
      */
-    async submit(input: SubmitEnquiryInput): Promise<EnquiryReceipt> {
+    async submit(input: SubmitEnquiryInput, identity: AuthContext): Promise<EnquiryReceipt> {
       // The configured form for this enquiry type is the source of truth for its
       // required questions and dropdown options. When no form is stored the base
       // enquiry schema above applies unchanged.
@@ -138,6 +155,7 @@ export function createEnquiriesService(
         phone: input.phone,
         email: input.email,
         destinationId: input.destinationId,
+        customDestination: input.customDestination,
         packageId: input.packageId,
         departureCityId: input.departureCityId,
         message: input.message,
@@ -145,6 +163,9 @@ export function createEnquiriesService(
         status: "New",
         notes: [],
         followUpDate: "",
+        // Identity comes only from the verified Firebase token, never the body.
+        submittedByUid: identity.uid,
+        ...(identity.email ? { submittedByEmail: identity.email } : {}),
       });
       return { id: stored.id, submittedAt: stored.submittedAt };
     },
@@ -163,6 +184,16 @@ export function createEnquiriesService(
 
     async update(id: string, input: UpdateEnquiryInput): Promise<EnquiryDocument> {
       const existing = await requireExisting(id);
+      // The stored record may already carry one kind of destination, so the
+      // conflict check runs on the merged document rather than the patch alone.
+      if (hasConflictingDestinations({ ...existing, ...input })) {
+        throw ApiError.validation("Enquiry validation failed.", [
+          {
+            path: "customDestination",
+            message: "Choose either an existing destination or a custom destination, not both.",
+          },
+        ]);
+      }
       await validateReferences(input);
       const updated = await store.replace(id, {
         ...existing,

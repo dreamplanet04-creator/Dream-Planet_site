@@ -3,6 +3,11 @@ import { COLLECTIONS } from "./collections.js";
 
 type StoredEntry = { id: string; data: Record<string, unknown> };
 
+/** Tolerant numeric read: a missing or odd stored value counts as zero. */
+function numberOrZero(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 async function readCollection(db: Firestore, collectionName: string): Promise<StoredEntry[]> {
   const snapshot = await db.collection(collectionName).get();
   return snapshot.docs.map((doc) => ({ id: doc.id, data: doc.data() ?? {} }));
@@ -46,6 +51,43 @@ export function createReferenceService(db: Firestore) {
       return documentExists(COLLECTIONS.packages, slug);
     },
 
+    saleExists(id: string): Promise<boolean> {
+      return documentExists(COLLECTIONS.sales, id);
+    },
+
+    /** Raw sale amounts used to check payments and deletes against the booking balance. */
+    async saleDetails(
+      id: string,
+    ): Promise<{ saleAmount: number; advanceAmount: number } | null> {
+      const snapshot = await db.collection(COLLECTIONS.sales).doc(id).get();
+      if (!snapshot.exists) return null;
+      const data = snapshot.data() ?? {};
+      return {
+        saleAmount: numberOrZero(data.saleAmount),
+        advanceAmount: numberOrZero(data.advanceAmount),
+      };
+    },
+
+    async paymentsUsingSale(saleId: string): Promise<string[]> {
+      const payments = await readCollection(db, COLLECTIONS.payments);
+      return payments
+        .filter((entry) => entry.data.saleId === saleId)
+        .map((entry) => `payments/${entry.id}`)
+        .sort();
+    },
+
+    /**
+     * Money already recorded against a sale by the `payments` collection. The sale's
+     * own advance is counted separately by the caller, and `exceptPaymentId` leaves
+     * the payment being edited out of the total.
+     */
+    async paymentsTotalForSale(saleId: string, exceptPaymentId?: string): Promise<number> {
+      const payments = await readCollection(db, COLLECTIONS.payments);
+      return payments
+        .filter((entry) => entry.data.saleId === saleId && entry.id !== exceptPaymentId)
+        .reduce((total, entry) => total + numberOrZero(entry.data.amount), 0);
+    },
+
     departureCityExists(slug: string): Promise<boolean> {
       return documentExists(COLLECTIONS.departureCities, slug);
     },
@@ -55,6 +97,14 @@ export function createReferenceService(db: Firestore) {
       return packages
         .filter((entry) => entry.data.destination === slug)
         .map((entry) => `packages/${entry.id}`)
+        .sort();
+    },
+
+    async reviewsUsingDestination(slug: string): Promise<string[]> {
+      const reviews = await readCollection(db, COLLECTIONS.reviews);
+      return reviews
+        .filter((entry) => entry.data.destinationId === slug)
+        .map((entry) => `reviews/${entry.id}`)
         .sort();
     },
 
@@ -70,10 +120,12 @@ export function createReferenceService(db: Firestore) {
     },
 
     async mediaUsages(key: string): Promise<string[]> {
-      const [destinations, packages, cities] = await Promise.all([
+      const [destinations, packages, cities, reviews, settings] = await Promise.all([
         readCollection(db, COLLECTIONS.destinations),
         readCollection(db, COLLECTIONS.packages),
         readCollection(db, COLLECTIONS.departureCities),
+        readCollection(db, COLLECTIONS.reviews),
+        readCollection(db, COLLECTIONS.settings),
       ]);
       const usages: string[] = [];
       for (const entry of destinations) {
@@ -91,6 +143,18 @@ export function createReferenceService(db: Firestore) {
       }
       for (const entry of cities) {
         if (entry.data.image === key) usages.push(`departureCities/${entry.id}`);
+      }
+      for (const entry of reviews) {
+        const images = entry.data.images;
+        if (Array.isArray(images) && images.includes(key)) {
+          usages.push(`reviews/${entry.id} (image)`);
+        }
+      }
+      for (const entry of settings) {
+        const seo = entry.data.seo;
+        if (seo !== null && typeof seo === "object" && (seo as { image?: unknown }).image === key) {
+          usages.push(`settings/${entry.id} (SEO image)`);
+        }
       }
       return usages.sort();
     },

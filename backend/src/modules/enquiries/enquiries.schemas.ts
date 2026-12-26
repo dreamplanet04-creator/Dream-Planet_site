@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { slugSchema } from "../shared.schemas.js";
+import { accountEmailSchema, firebaseUidSchema, slugSchema } from "../shared.schemas.js";
 
 /** Enquiry categories offered by the Website forms and the CRM. */
 export const ENQUIRY_TYPES = [
@@ -79,6 +79,33 @@ const messageSchema = z
   .transform(cleanEnquiryText)
   .pipe(z.string().max(4000, "Message must be 4000 characters or fewer."));
 
+/**
+ * Destination typed in by a visitor when their destination is not one of the
+ * listed destinations. Stored as `customDestination` (never as a destination ID)
+ * and bounded like a destination name; an empty string explicitly clears it,
+ * while a whitespace-only string is rejected as a blank destination.
+ */
+export const customDestinationSchema = z
+  .string()
+  .superRefine((raw, ctx) => {
+    if (raw.length > 0 && cleanEnquiryText(raw).length === 0) {
+      ctx.addIssue({ code: "custom", message: "Enter your destination." });
+    }
+  })
+  .transform(cleanEnquiryText)
+  .pipe(z.string().max(120, "Custom destination must be 120 characters or fewer."));
+
+const CONFLICTING_DESTINATIONS_MESSAGE =
+  "Choose either an existing destination or a custom destination, not both.";
+
+/** A listed destination and a manually entered one are mutually exclusive. */
+export function hasConflictingDestinations(value: {
+  destinationId?: string;
+  customDestination?: string;
+}): boolean {
+  return Boolean(value.destinationId) && Boolean(value.customDestination);
+}
+
 /** Optional reference slug: an empty string explicitly clears the reference. */
 const referenceSlugSchema = z.union([z.literal(""), slugSchema]);
 
@@ -153,6 +180,8 @@ export const enquiryDocumentSchema = z
     phone: phoneSchema,
     email: emailSchema,
     destinationId: referenceSlugSchema,
+    // Optional so enquiries stored before custom destinations existed still parse.
+    customDestination: customDestinationSchema.optional(),
     packageId: referenceSlugSchema,
     departureCityId: referenceSlugSchema,
     status: enquiryStatusSchema,
@@ -161,6 +190,11 @@ export const enquiryDocumentSchema = z
     notes: notesSchema,
     followUpDate: followUpDateSchema,
     submittedAt: submittedAtSchema,
+    // Authenticated Website visitor identity, derived from the verified Firebase
+    // ID token. Optional so enquiries stored before authentication existed (and
+    // CRM-created records) still parse.
+    submittedByUid: firebaseUidSchema.optional(),
+    submittedByEmail: accountEmailSchema.optional(),
     createdAt: z.string().optional(),
     updatedAt: z.string().optional(),
   })
@@ -173,6 +207,7 @@ const editableFields = {
   phone: phoneSchema,
   email: emailSchema,
   destinationId: referenceSlugSchema,
+  customDestination: customDestinationSchema,
   packageId: referenceSlugSchema,
   departureCityId: referenceSlugSchema,
   status: enquiryStatusSchema,
@@ -193,12 +228,22 @@ export const submitEnquirySchema = z
     phone: phoneSchema,
     email: emailSchema.optional(),
     destinationId: referenceSlugSchema.optional(),
+    customDestination: customDestinationSchema.optional(),
     packageId: referenceSlugSchema.optional(),
     departureCityId: referenceSlugSchema.optional(),
     message: messageSchema.optional(),
     fields: fieldsSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (hasConflictingDestinations(value)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["customDestination"],
+        message: CONFLICTING_DESTINATIONS_MESSAGE,
+      });
+    }
+  });
 
 export const createEnquirySchema = z
   .object({
@@ -207,6 +252,7 @@ export const createEnquirySchema = z
     phone: phoneSchema,
     email: emailSchema.optional(),
     destinationId: referenceSlugSchema.optional(),
+    customDestination: customDestinationSchema.optional(),
     packageId: referenceSlugSchema.optional(),
     departureCityId: referenceSlugSchema.optional(),
     status: enquiryStatusSchema.optional(),
@@ -215,7 +261,16 @@ export const createEnquirySchema = z
     notes: notesSchema.optional(),
     followUpDate: followUpDateSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (hasConflictingDestinations(value)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["customDestination"],
+        message: CONFLICTING_DESTINATIONS_MESSAGE,
+      });
+    }
+  });
 
 export const updateEnquirySchema = z
   .object(editableFields)
@@ -223,6 +278,17 @@ export const updateEnquirySchema = z
   .strict()
   .refine((value) => Object.keys(value).length > 0, {
     message: "Provide at least one field to update.",
+  })
+  .superRefine((value, ctx) => {
+    // A PATCH that sets both at once is ambiguous; the service also rejects a
+    // patch that would create the conflict against the stored document.
+    if (hasConflictingDestinations(value)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["customDestination"],
+        message: CONFLICTING_DESTINATIONS_MESSAGE,
+      });
+    }
   });
 
 export const enquiryParamsSchema = z.object({ id: enquiryIdSchema }).strict();

@@ -3,6 +3,7 @@ import express, { Router } from "express";
 import type { Firestore } from "firebase-admin/firestore";
 import helmet from "helmet";
 import { env } from "./config/env.js";
+import { createDocsRouter } from "./docs/docs.routes.js";
 import { errorBody, sendSuccess } from "./http/responses.js";
 import {
   createAuthenticate,
@@ -10,7 +11,15 @@ import {
   type TokenVerifier,
 } from "./middleware/authenticate.js";
 import { errorHandler } from "./middleware/error-handler.js";
+import { createOptionalAuthenticate } from "./middleware/optional-authenticate.js";
 import { createRequireAdmin } from "./middleware/require-admin.js";
+import {
+  createAnalyticsCrmRouter,
+  createAnalyticsPublicRouter,
+} from "./modules/analytics/analytics.routes.js";
+import { createAnalyticsService } from "./modules/analytics/analytics.service.js";
+import { createConfirmedClientsCrmRouter } from "./modules/confirmed-clients/confirmed-clients.routes.js";
+import { createConfirmedClientsService } from "./modules/confirmed-clients/confirmed-clients.service.js";
 import {
   createDepartureCitiesCrmRouter,
   createDepartureCitiesPublicRouter,
@@ -41,6 +50,22 @@ import {
   createPackagesPublicRouter,
 } from "./modules/packages/packages.routes.js";
 import { createPackagesService } from "./modules/packages/packages.service.js";
+import { createPaymentsCrmRouter } from "./modules/payments/payments.routes.js";
+import { createPaymentsService } from "./modules/payments/payments.service.js";
+import { createReportsCrmRouter } from "./modules/reports/reports.routes.js";
+import { createReportsService } from "./modules/reports/reports.service.js";
+import {
+  createReviewsCrmRouter,
+  createReviewsPublicRouter,
+} from "./modules/reviews/reviews.routes.js";
+import { createReviewsService } from "./modules/reviews/reviews.service.js";
+import { createSalesCrmRouter } from "./modules/sales/sales.routes.js";
+import { createSalesService } from "./modules/sales/sales.service.js";
+import {
+  createSettingsCrmRouter,
+  createSettingsPublicRouter,
+} from "./modules/settings/settings.routes.js";
+import { createSettingsService } from "./modules/settings/settings.service.js";
 import { createAdminsService } from "./services/admins.service.js";
 import type { MediaObjectStorage } from "./services/media-storage.js";
 
@@ -72,12 +97,49 @@ export function createApp({
   );
 
   const enquiriesService = createEnquiriesService(db);
+  const analyticsService = createAnalyticsService(db);
+  const mediaService = createMediaService(db, {
+    publicBaseUrl: r2PublicBaseUrl,
+    storage: mediaStorage,
+  });
+  const reviewsService = createReviewsService(db);
+  const authenticate = createAuthenticate(verifyToken);
 
-  // Public enquiry submissions use their own smaller JSON parser and rate limit, so
-  // this router is mounted before the app-wide JSON parser.
+  // Website enquiry submissions require a verified Firebase ID token. They use
+  // their own smaller JSON parser and rate limit, so this router is mounted before
+  // the app-wide JSON parser.
   app.use(
     "/api/enquiries",
-    createEnquiriesPublicRouter(enquiriesService, { rateLimit: env.enquiryRateLimit }),
+    createEnquiriesPublicRouter(enquiriesService, {
+      authenticate,
+      rateLimit: env.enquiryRateLimit,
+    }),
+  );
+
+  // Public visitor analytics ingestion uses the same pre-parser treatment: its own
+  // small body limit, its own body-error messages and a dedicated per-IP rate
+  // limit. Identity is optional here: a valid Firebase ID token attributes the
+  // event to that traveller, while anonymous visitors are recorded as-is.
+  app.use(
+    "/api/analytics",
+    createAnalyticsPublicRouter(analyticsService, {
+      authenticate: createOptionalAuthenticate(verifyToken),
+      rateLimit: env.analyticsRateLimit,
+    }),
+  );
+
+  // Public reviews: published reads stay open, while visitor submissions and review
+  // photo uploads require a verified Firebase ID token. The write routes carry their
+  // own body limits and rate limits, so the router is mounted before the app-wide
+  // JSON parser as well.
+  app.use(
+    "/api/reviews",
+    createReviewsPublicRouter(reviewsService, {
+      authenticate,
+      mediaService,
+      rateLimit: env.reviewRateLimit,
+      imageRateLimit: env.reviewImageRateLimit,
+    }),
   );
 
   app.use(express.json());
@@ -105,11 +167,12 @@ export function createApp({
   const destinationsService = createDestinationsService(db);
   const packagesService = createPackagesService(db);
   const departureCitiesService = createDepartureCitiesService(db);
-  const mediaService = createMediaService(db, {
-    publicBaseUrl: r2PublicBaseUrl,
-    storage: mediaStorage,
-  });
   const formSettingsService = createFormSettingsService(db);
+  const settingsService = createSettingsService(db);
+  const salesService = createSalesService(db);
+  const paymentsService = createPaymentsService(db);
+  const confirmedClientsService = createConfirmedClientsService(db);
+  const reportsService = createReportsService(db);
 
   // Public website API: read-only, published content only.
   app.use("/api/destinations", createDestinationsPublicRouter(destinationsService));
@@ -120,9 +183,9 @@ export function createApp({
   );
   app.use("/api/media", createMediaPublicRouter(mediaService));
   app.use("/api/form-settings", createFormSettingsPublicRouter(formSettingsService));
+  app.use("/api/settings", createSettingsPublicRouter(settingsService));
 
   // CRM API: every request requires a verified Firebase ID token and admin access.
-  const authenticate = createAuthenticate(verifyToken);
   const adminsService = createAdminsService(db);
   const requireAdmin = createRequireAdmin((uid) => adminsService.isAdmin(uid));
 
@@ -136,8 +199,21 @@ export function createApp({
   crmRouter.use("/departure-cities", createDepartureCitiesCrmRouter(departureCitiesService));
   crmRouter.use("/media", createMediaCrmRouter(mediaService));
   crmRouter.use("/enquiries", createEnquiriesCrmRouter(enquiriesService));
+  crmRouter.use("/reviews", createReviewsCrmRouter(reviewsService));
+  crmRouter.use("/sales", createSalesCrmRouter(salesService));
+  crmRouter.use("/payments", createPaymentsCrmRouter(paymentsService));
+  crmRouter.use(
+    "/confirmed-clients",
+    createConfirmedClientsCrmRouter(confirmedClientsService),
+  );
   crmRouter.use("/form-settings", createFormSettingsCrmRouter(formSettingsService));
+  crmRouter.use("/settings", createSettingsCrmRouter(settingsService));
+  crmRouter.use("/analytics", createAnalyticsCrmRouter(analyticsService));
+  crmRouter.use("/reports", createReportsCrmRouter(reportsService));
   app.use("/api/crm", crmRouter);
+
+  // API reference: the generated OpenAPI document and its Swagger UI page.
+  app.use(createDocsRouter());
 
   // 404 handler
   app.use((_req, res) => {
