@@ -1,13 +1,10 @@
-/**
- * Traveller reviews: the shape a review has, the sample stories that ship with the site, and
- * the pure helpers both the home-page carousel and the /testimonials page use.
- *
- * Nothing here touches the network. Submissions are written to localStorage by `@/lib/store`
- * and read back through `listReviews()`; swap those two functions for API calls when the
- * review backend is ready and this file keeps working unchanged.
- */
+/** Review display types, API mapping, and pure helpers for published-review views. */
 import { destinations, getDest } from "./data";
 import { img } from "./images";
+import { ApiError } from "./api/client";
+import { AUTH_REQUIRED_MESSAGE } from "./auth";
+import type { ApiReview, MediaMap } from "./api/content";
+import { resolveMediaSource } from "./api/media-resolver";
 
 export type ReviewStatus = "published" | "pending";
 
@@ -18,25 +15,45 @@ export type Review = {
   rating: number;
   title: string;
   text: string;
-  /** Destination slug from `destinations` in data.ts — powers the filter pills. */
+  /** Destination slug — powers the filter pills and card label. */
   destination: string;
-  /** Bundled image URLs for the sample stories, compressed data URLs for uploads. */
+  /** Trip destination typed in by the traveller when it wasn't a listed destination. */
+  customDestination?: string;
+  /** Resolved published-media URLs or data URLs from local-only drafts. */
   images: string[];
   /** ISO timestamp. */
   createdAt: string;
-  /** Sample stories are published; anything a visitor submits stays pending until approved. */
+  /** API reviews are published; locally saved drafts remain pending. */
   status: ReviewStatus;
 };
 
 /** What a submission form produces — the store fills in `id`, `createdAt` and `status`. */
 export type NewReview = Omit<Review, "id" | "createdAt" | "status">;
 
-/** Photos per review are capped: the whole review lives in localStorage until the backend lands. */
+export function mapPublishedReview(review: ApiReview, media?: MediaMap): Review {
+  return {
+    id: review.id,
+    name: review.name,
+    rating: review.rating,
+    title: review.title,
+    text: review.text,
+    destination: review.destinationId,
+    customDestination: review.customDestination ?? "",
+    images: review.images.flatMap((key) => {
+      const source = resolveMediaSource(key, media);
+      return source && source !== key ? [source] : [];
+    }),
+    createdAt: review.createdAt,
+    status: "published",
+  };
+}
+
+/** Local-only review drafts are capped before being saved in browser storage. */
 export const MAX_REVIEW_PHOTOS = 3;
 
 /**
- * Sample stories so the section is never empty before real reviews are approved.
- * Replace these with approved customer reviews — names, photos and dates are placeholders.
+ * Legacy review fixtures retained for helper tests and compatibility only.
+ * Public Website review sections use the published Reviews API.
  */
 export const seedReviews: Review[] = [
   {
@@ -154,24 +171,65 @@ export const seedReviews: Review[] = [
 /** Destination filter pill. `all` is always first. */
 export type ReviewCategory = { slug: string; label: string; count: number };
 
-/** Pills derived from the reviews in hand, so a pill never leads to an empty list. */
-export function reviewCategories(reviews: Review[]): ReviewCategory[] {
-  const counts = new Map<string, number>();
-  reviews.forEach((r) => counts.set(r.destination, (counts.get(r.destination) ?? 0) + 1));
-  const known = destinations
-    .filter((d) => counts.has(d.slug))
-    .map((d) => ({ slug: d.slug, label: d.name, count: counts.get(d.slug)! }));
-  // Reviews saved before this destination list existed (or with a free-text destination)
-  // still get a pill instead of disappearing from the filters.
-  const unknown = [...counts.keys()]
-    .filter((slug) => !destinations.some((d) => d.slug === slug))
-    .map((slug) => ({ slug, label: destinationLabel(slug), count: counts.get(slug)! }));
-  return [{ slug: "all", label: "All", count: reviews.length }, ...known, ...unknown];
+const CUSTOM_DESTINATION_KEY_PREFIX = "custom:";
+
+/**
+ * Filter key for the trip a review is about: the listed destination slug, or
+ * `custom:<lowercased text>` when the traveller typed a destination manually.
+ */
+export function reviewDestinationKey(
+  review: Pick<Review, "destination" | "customDestination">,
+): string {
+  const custom = (review.customDestination ?? "").trim().replace(/\s+/g, " ");
+  if (custom) return `${CUSTOM_DESTINATION_KEY_PREFIX}${custom.toLowerCase()}`;
+  return review.destination;
 }
 
-/** Display name for a destination slug; falls back to the raw value for unknown slugs. */
+/** Display name for the trip a review is about (custom text or listed destination name). */
+export function reviewDestinationLabel(
+  review: Pick<Review, "destination" | "customDestination">,
+): string {
+  const custom = (review.customDestination ?? "").trim();
+  if (custom) return custom;
+  return destinationLabel(review.destination);
+}
+
+/** Pills derived from the reviews in hand, so a pill never leads to an empty list. */
+export function reviewCategories(reviews: Review[]): ReviewCategory[] {
+  const counts = new Map<string, { count: number; label: string; listed: boolean }>();
+  reviews.forEach((r) => {
+    const key = reviewDestinationKey(r);
+    const existing = counts.get(key);
+    if (existing) {
+      existing.count += 1;
+      return;
+    }
+    const custom = (r.customDestination ?? "").trim();
+    counts.set(key, {
+      count: 1,
+      label: custom || destinationLabel(r.destination),
+      listed: !custom && destinations.some((d) => d.slug === r.destination),
+    });
+  });
+  const known = destinations
+    .filter((d) => counts.has(d.slug))
+    .map((d) => ({ slug: d.slug, label: d.name, count: counts.get(d.slug)!.count }));
+  // Custom destinations and free-text destinations from older forms still get a
+  // pill instead of disappearing from the filters.
+  const other = [...counts.entries()]
+    .filter(([slug, info]) => !(info.listed && destinations.some((d) => d.slug === slug)))
+    .map(([slug, info]) => ({ slug, label: info.label, count: info.count }));
+  return [{ slug: "all", label: "All", count: reviews.length }, ...known, ...other];
+}
+
+/** Display name for a destination slug (or custom pill key); falls back to the raw value. */
 export function destinationLabel(slug: string): string {
   if (!slug) return "India & abroad";
+  if (slug.startsWith(CUSTOM_DESTINATION_KEY_PREFIX)) {
+    const text = slug.slice(CUSTOM_DESTINATION_KEY_PREFIX.length).trim();
+    if (!text) return "India & abroad";
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
   return (
     getDest(slug)?.name ??
     destinations.find((d) => d.name.toLowerCase() === slug.toLowerCase())?.name ??
@@ -179,10 +237,10 @@ export function destinationLabel(slug: string): string {
   );
 }
 
-/** `all` (or an empty value) returns everything. */
+/** `all` (or an empty value) returns everything; custom trips are matched by their key. */
 export function filterReviews(reviews: Review[], destination: string): Review[] {
   if (!destination || destination === "all") return reviews;
-  return reviews.filter((r) => r.destination === destination);
+  return reviews.filter((r) => reviewDestinationKey(r) === destination);
 }
 
 export type ReviewSort = "newest" | "highest" | "lowest";
@@ -223,7 +281,7 @@ export function formatReviewDate(iso: string): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-/** Reviews saved on this device first, then the sample stories — newest first. */
+/** Legacy helper retained for tests and compatibility; do not use for live review sections. */
 export function mergeReviews(mine: Review[]): Review[] {
   return sortReviews([...mine, ...seedReviews], "newest");
 }
@@ -278,4 +336,79 @@ export async function compressReviewPhoto(
   } catch {
     return raw;
   }
+}
+
+/**
+ * Turns a `data:` URL produced by `compressReviewPhoto` back into the bytes that are
+ * uploaded to Cloudflare R2. Review photos are never stored as base64 in Firestore.
+ */
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(",");
+  const header = comma >= 0 ? dataUrl.slice(0, comma) : "";
+  const body = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+  const contentType = /^data:([^;,]+)/.exec(header)?.[1] ?? "image/jpeg";
+  if (!/;base64/i.test(header)) {
+    return new Blob([decodeURIComponent(body)], { type: contentType });
+  }
+  const binary = atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return new Blob([bytes], { type: contentType });
+}
+
+const REVIEW_PHOTO_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+/**
+ * File name sent with an uploaded review photo. The service validates the extension
+ * against the content type, so both are taken from the photo itself.
+ */
+export function reviewPhotoFilename(photo: Blob, index: number): string {
+  const extension = REVIEW_PHOTO_EXTENSIONS[photo.type] ?? "jpg";
+  return `review-photo-${index + 1}.${extension}`;
+}
+
+function validationMessages(details: unknown): string[] {
+  if (!Array.isArray(details)) return [];
+  const messages: string[] = [];
+  for (const issue of details) {
+    if (!issue || typeof issue !== "object") continue;
+    const message = (issue as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim() && !messages.includes(message)) {
+      messages.push(message.trim());
+    }
+  }
+  return messages;
+}
+
+/** Visitor-facing wording for a failed review submission. */
+export function reviewErrorMessage(error: unknown): string {
+  const generic = "We couldn't send your review. Please try again in a moment.";
+  if (!(error instanceof ApiError)) return generic;
+  if (error.status === 401 || error.code === "UNAUTHENTICATED") {
+    return AUTH_REQUIRED_MESSAGE;
+  }
+  if (error.code === "RATE_LIMITED" || error.status === 429) {
+    const details = error.details as { retryAfterSeconds?: unknown } | undefined;
+    const seconds = typeof details?.retryAfterSeconds === "number" ? details.retryAfterSeconds : 0;
+    const wait =
+      seconds > 0 ? `in about ${Math.max(1, Math.ceil(seconds / 60))} minute(s)` : "later";
+    return `You've already sent us several reviews. Please try again ${wait}.`;
+  }
+  if (error.status === 0 || error.code === "NETWORK_ERROR") {
+    return "We couldn't reach our server. Check your connection and try again — your review is still here.";
+  }
+  if (error.code === "VALIDATION_ERROR" || error.status === 400) {
+    const messages = validationMessages(error.details);
+    return messages.length > 0 ? messages.join(" ") : error.message || generic;
+  }
+  if (error.status >= 500) {
+    return "Our review service is briefly unavailable. Please try again in a few minutes.";
+  }
+  return error.message || generic;
 }

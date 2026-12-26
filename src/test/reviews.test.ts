@@ -1,13 +1,20 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { destinations } from "@/lib/data";
+import { ApiError } from "@/lib/api/client";
 import {
   MAX_REVIEW_PHOTOS,
+  dataUrlToBlob,
   destinationLabel,
   filterReviews,
   formatReviewDate,
+  mapPublishedReview,
   mergeReviews,
   ratingSummary,
   reviewCategories,
+  reviewDestinationKey,
+  reviewDestinationLabel,
+  reviewErrorMessage,
+  reviewPhotoFilename,
   seedReviews,
   sortReviews,
 } from "@/lib/reviews";
@@ -64,10 +71,90 @@ describe("review helpers", () => {
     expect(formatReviewDate("not a date")).toBe("");
   });
 
+  it("maps backend review fields and resolves only available media keys", () => {
+    const mapped = mapPublishedReview(
+      {
+        id: "rev-live",
+        name: "Riya Shah",
+        rating: 4,
+        title: "A thoughtful trip",
+        text: "The itinerary was well planned and every transfer was easy.",
+        destinationId: "kerala",
+        images: ["reviews/kerala.jpg", "reviews/missing.jpg"],
+        status: "published",
+        featured: false,
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
+      {
+        "reviews/kerala.jpg": {
+          key: "reviews/kerala.jpg",
+          objectKey: "reviews/kerala.jpg",
+          url: "https://cdn.example/reviews/kerala.jpg",
+          resolvedUrl: "https://cdn.example/reviews/kerala.jpg",
+        },
+      },
+    );
+
+    expect(mapped).toMatchObject({
+      id: "rev-live",
+      name: "Riya Shah",
+      rating: 4,
+      title: "A thoughtful trip",
+      text: "The itinerary was well planned and every transfer was easy.",
+      destination: "kerala",
+      images: ["https://cdn.example/reviews/kerala.jpg"],
+      createdAt: "2026-12-01T10:00:00.000Z",
+      status: "published",
+    });
+  });
+
   it("names a destination slug and falls back for unknown or empty ones", () => {
     expect(destinationLabel("kerala")).toBe("Kerala");
     expect(destinationLabel("goa")).toBe("goa");
     expect(destinationLabel("")).toBe("India & abroad");
+  });
+
+  it("maps a custom destination and gives it its own filter pill", () => {
+    const custom = mapPublishedReview({
+      id: "rev-custom",
+      name: "Riya Shah",
+      rating: 5,
+      title: "Japan at our own pace",
+      text: "A long enough story about our custom trip to Japan with the family.",
+      destinationId: "",
+      customDestination: "Japan",
+      images: [],
+      status: "published",
+      featured: false,
+      createdAt: "2026-12-02T10:00:00.000Z",
+    });
+
+    expect(custom.destination).toBe("");
+    expect(custom.customDestination).toBe("Japan");
+    expect(reviewDestinationLabel(custom)).toBe("Japan");
+    expect(reviewDestinationKey(custom)).toBe("custom:japan");
+    expect(reviewCategories([custom])).toContainEqual({
+      slug: "custom:japan",
+      label: "Japan",
+      count: 1,
+    });
+    expect(filterReviews([custom], "custom:japan")).toEqual([custom]);
+    expect(destinationLabel("custom:japan")).toBe("Japan");
+  });
+
+  it("groups custom destinations case-insensitively alongside listed ones", () => {
+    const reviews = [
+      { ...seedReviews[0]!, id: "a", customDestination: "  New Zealand " },
+      { ...seedReviews[0]!, id: "b", customDestination: "new zealand" },
+      { ...seedReviews[1]!, id: "c" },
+    ];
+
+    const customPill = reviewCategories(reviews).find(
+      (category) => category.slug === "custom:new zealand",
+    );
+    expect(customPill).toMatchObject({ label: "New Zealand", count: 2 });
+    expect(filterReviews(reviews, "custom:new zealand")).toHaveLength(2);
+    expect(filterReviews(reviews, seedReviews[1]!.destination).map((r) => r.id)).toEqual(["c"]);
   });
 });
 
@@ -156,5 +243,60 @@ describe("reviews saved on this device", () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]!.rating).toBe(5);
     expect(stored[0]!.images).toEqual([]);
+  });
+});
+
+describe("review photo uploads and error wording", () => {
+  function readBytes(blob: Blob): Promise<number[]> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve([...new Uint8Array(reader.result as ArrayBuffer)]);
+      reader.onerror = () => reject(new Error("Could not read the blob."));
+      reader.readAsArrayBuffer(blob);
+    });
+  }
+
+  it("turns a compressed data URL back into uploadable bytes", async () => {
+    const blob = dataUrlToBlob("data:image/jpeg;base64,AQID");
+    expect(blob.type).toBe("image/jpeg");
+    expect(blob.size).toBe(3);
+    expect(await readBytes(blob)).toEqual([1, 2, 3]);
+  });
+
+  it("names an uploaded photo after its own content type", () => {
+    expect(reviewPhotoFilename(new Blob(["x"], { type: "image/jpeg" }), 0)).toBe(
+      "review-photo-1.jpg",
+    );
+    expect(reviewPhotoFilename(new Blob(["x"], { type: "image/png" }), 1)).toBe(
+      "review-photo-2.png",
+    );
+    expect(reviewPhotoFilename(new Blob(["x"], { type: "image/webp" }), 2)).toBe(
+      "review-photo-3.webp",
+    );
+  });
+
+  it("explains validation, rate limit, network and server failures", () => {
+    expect(
+      reviewErrorMessage(
+        new ApiError("Body validation failed.", 400, "VALIDATION_ERROR", [
+          { path: "text", message: "Review text must be 4000 characters or fewer." },
+        ]),
+      ),
+    ).toBe("Review text must be 4000 characters or fewer.");
+    expect(
+      reviewErrorMessage(new ApiError("Too many", 429, "RATE_LIMITED", { retryAfterSeconds: 300 })),
+    ).toBe("You've already sent us several reviews. Please try again in about 5 minute(s).");
+    expect(reviewErrorMessage(new ApiError("offline", 0, "NETWORK_ERROR"))).toMatch(
+      /We couldn't reach our server/,
+    );
+    expect(reviewErrorMessage(new ApiError("boom", 500, "INTERNAL_ERROR"))).toMatch(
+      /Our review service is briefly unavailable/,
+    );
+    expect(reviewErrorMessage(new Error("something odd"))).toBe(
+      "We couldn't send your review. Please try again in a moment.",
+    );
+    expect(reviewErrorMessage(new ApiError("Expired", 401, "UNAUTHENTICATED"))).toBe(
+      "Please sign in to continue.",
+    );
   });
 });

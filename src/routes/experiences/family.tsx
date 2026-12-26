@@ -22,39 +22,17 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { useSessionEnquiryDialog } from "@/hooks/useSessionEnquiryDialog";
-import { destinations, packages } from "@/lib/data";
+import {
+  useDestinations,
+  useEnquiryFormSetting,
+  usePackages,
+  usePublishedReviews,
+} from "@/lib/api/queries";
+import { configuredCopy } from "@/lib/enquiry-forms";
+import { DestinationQueryNotice } from "@/components/site/DestinationQueryNotice";
+import { PackageQueryNotice } from "@/components/site/PackageQueryNotice";
+import { ReviewQueryNotice } from "@/components/site/ReviewQueryNotice";
 import { img } from "@/lib/images";
-import { seedReviews } from "@/lib/reviews";
-
-const familyDestinations = ["kerala", "andaman", "rajasthan"]
-  .map((slug) => destinations.find((destination) => destination.slug === slug))
-  .filter((destination) => destination !== undefined);
-const familyPackages = packages.filter((travelPackage) => travelPackage.category === "Family");
-const familyStories = seedReviews.filter((review) =>
-  ["andaman", "kerala", "dubai"].includes(review.destination),
-);
-
-const familyMoments = [
-  {
-    number: "01",
-    title: "Backwater days",
-    detail:
-      "A premium houseboat night and palm-lined canals appear in the existing Kerala itinerary.",
-    image: img.kerala,
-  },
-  {
-    number: "02",
-    title: "Tea hills and nature",
-    detail: "The Kerala package includes Munnar tea gardens and a Periyar lake boat safari.",
-    image: img.kerala,
-  },
-  {
-    number: "03",
-    title: "Island time",
-    detail: "The Andaman package highlights Havelock, Radhanagar beach and snorkelling.",
-    image: img.andaman,
-  },
-];
 
 const faqs = [
   {
@@ -65,7 +43,7 @@ const faqs = [
   {
     question: "Can we start with an existing family package?",
     answer:
-      "Yes. Kerala and Andaman family packages are currently listed. Review their itinerary details and use the enquiry to ask about your dates and needs.",
+      "Browse the published family packages on this page and review each itinerary. Use the enquiry to ask about your dates and needs.",
   },
   {
     question: "Can we request a different destination?",
@@ -73,9 +51,9 @@ const faqs = [
       "Yes. The form includes destinations already in Dream Planet’s destination list, and you can mention another preference in special requirements.",
   },
   {
-    question: "Does the enquiry form send or save our details?",
+    question: "Does the enquiry form send our details?",
     answer:
-      "No. This is a demo form only. Submitting it does not send or save your information, and it does not make a booking.",
+      "Yes. Submitting the form sends your details to our team’s enquiry system so a planner can follow up. It does not make a booking or take payment.",
   },
 ];
 
@@ -100,12 +78,39 @@ export const Route = createFileRoute("/experiences/family")({
   component: FamilyExperience,
 });
 
+const POPUP_TITLE = "Plan a family holiday";
+const POPUP_DESCRIPTION =
+  "Share your family’s travel preferences and a planner will get back to you.";
+
 function FamilyExperience() {
+  const destinationsQuery = useDestinations();
+  const packagesQuery = usePackages({ category: "Family" });
+  const reviewsQuery = usePublishedReviews();
+  const familyStories = (reviewsQuery.data ?? []).filter((review) =>
+    ["andaman", "kerala", "dubai"].includes(review.destination),
+  );
+  const familyPackages = packagesQuery.data ?? [];
+  const familyMoments = familyPackages
+    .flatMap((travelPackage) =>
+      travelPackage.highlights.map((highlight) => ({
+        title: highlight,
+        detail: travelPackage.title,
+        image: travelPackage.image,
+      })),
+    )
+    .slice(0, 3);
+  const destinations = destinationsQuery.data ?? [];
+  const familyDestinations = destinations.filter(({ slug }) =>
+    ["kerala", "andaman", "rajasthan"].includes(slug),
+  );
+  const enquiryForm = useEnquiryFormSetting("Family");
   const {
     open: enquiryOpen,
     openManually,
     onOpenChange,
-  } = useSessionEnquiryDialog("dp:experience:family:enquiry-opened");
+  } = useSessionEnquiryDialog("dp:experience:family:enquiry-opened", {
+    enabled: enquiryForm.data?.popupEnabled ?? true,
+  });
 
   return (
     <>
@@ -218,6 +223,7 @@ function FamilyExperience() {
               See all destinations <ArrowUpRight className="h-4 w-4" />
             </Link>
           </div>
+          <DestinationQueryNotice query={destinationsQuery} className="mb-5" />
           <div className="grid gap-4 md:grid-cols-5">
             {familyDestinations.map((destination, index) => (
               <Link
@@ -227,7 +233,7 @@ function FamilyExperience() {
                 className={`group relative min-h-[300px] overflow-hidden rounded-[1.75rem] bg-ink text-ink-foreground md:col-span-2 ${index === 0 ? "md:col-span-3 md:row-span-2 md:min-h-[620px]" : ""}`}
               >
                 <R2Image
-                  src={img[destination.image]}
+                  src={destination.image}
                   alt={destination.name}
                   loading="lazy"
                   className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
@@ -269,6 +275,12 @@ function FamilyExperience() {
           {familyPackages.map((travelPackage) => (
             <PackageCard key={travelPackage.slug} p={travelPackage} tall />
           ))}
+          <PackageQueryNotice query={packagesQuery} />
+          {packagesQuery.isSuccess && familyPackages.length === 0 && (
+            <p className="text-sm text-muted-foreground" role="status">
+              No published family packages are available right now.
+            </p>
+          )}
         </div>
       </section>
 
@@ -284,14 +296,14 @@ function FamilyExperience() {
               </h2>
             </div>
             <p className="max-w-2xl leading-relaxed text-muted-foreground md:justify-self-end">
-              These are highlights listed in existing Dream Planet family packages. Activities and
-              availability depend on the specific itinerary and its details.
+              These highlights come from published family packages. Activities and availability
+              depend on the specific itinerary and its details.
             </p>
           </div>
           <div className="mt-10 grid gap-4 lg:grid-cols-3">
-            {familyMoments.map((moment) => (
+            {familyMoments.map((moment, index) => (
               <article
-                key={moment.number}
+                key={`${moment.detail}-${moment.title}`}
                 className="group relative min-h-[350px] overflow-hidden rounded-[1.75rem] bg-ink text-ink-foreground"
               >
                 <R2Image
@@ -302,7 +314,7 @@ function FamilyExperience() {
                 />
                 <div className="absolute inset-0 bg-linear-to-t from-ink/90 via-ink/10 to-transparent" />
                 <div className="absolute inset-x-5 bottom-5">
-                  <p className="text-xs font-semibold tracking-widest text-gold">{moment.number}</p>
+                  <p className="text-xs font-semibold tracking-widest text-gold">0{index + 1}</p>
                   <h3 className="mt-2 font-display text-2xl">{moment.title}</h3>
                   <p className="mt-2 text-sm leading-relaxed text-ink-foreground/80">
                     {moment.detail}
@@ -422,10 +434,12 @@ function FamilyExperience() {
             Browse traveller stories <ArrowUpRight className="h-4 w-4" />
           </Link>
         </div>
-        <p className="mb-7 max-w-3xl rounded-xl border border-border bg-secondary/40 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-          These are sample stories from the site’s existing data, not verified endorsements. They
-          are shown as examples and should be replaced with approved customer reviews.
-        </p>
+        <ReviewQueryNotice query={reviewsQuery} className="mb-7" />
+        {reviewsQuery.isSuccess && reviewsQuery.data.length > 0 && familyStories.length === 0 && (
+          <p className="mb-7 text-sm text-muted-foreground" role="status">
+            No published family traveller stories are available right now.
+          </p>
+        )}
         <div className="grid gap-6 md:grid-cols-3">
           {familyStories.map((review) => (
             <ReviewCard key={review.id} review={review} />
@@ -470,7 +484,7 @@ function FamilyExperience() {
               Tell us what makes a holiday yours.
             </h2>
             <p className="mt-5 max-w-2xl text-primary-foreground/80">
-              This enquiry is a demo only; your details will not be sent or saved.
+              Share your dates, traveller mix and preferences; a planner will follow up with ideas.
             </p>
           </div>
           <button
@@ -486,8 +500,8 @@ function FamilyExperience() {
       <EnquiryDialog
         open={enquiryOpen}
         onOpenChange={onOpenChange}
-        title="Plan a family holiday"
-        description="Share your family’s travel preferences. This is a demo form; your information is not sent or saved."
+        title={configuredCopy(enquiryForm.data?.popupHeading, POPUP_TITLE)}
+        description={configuredCopy(enquiryForm.data?.popupDescription, POPUP_DESCRIPTION)}
       >
         <FamilyEnquiryForm />
       </EnquiryDialog>

@@ -20,15 +20,11 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { useSessionEnquiryDialog } from "@/hooks/useSessionEnquiryDialog";
-import { packages } from "@/lib/data";
+import { useEnquiryFormSetting, usePackages, usePublishedReviews } from "@/lib/api/queries";
+import { configuredCopy } from "@/lib/enquiry-forms";
+import { PackageQueryNotice } from "@/components/site/PackageQueryNotice";
+import { ReviewQueryNotice } from "@/components/site/ReviewQueryNotice";
 import { img } from "@/lib/images";
-import { seedReviews } from "@/lib/reviews";
-
-const groupPackages = packages.filter((travelPackage) => travelPackage.category === "Group");
-const groupStories = seedReviews.filter((review) =>
-  ["dubai", "rajasthan", "andaman"].includes(review.destination),
-);
-const featuredPackage = groupPackages[0];
 
 const groupStyles = [
   {
@@ -72,7 +68,7 @@ const faqs = [
   {
     question: "Does this form make a reservation?",
     answer:
-      "No. This is a demo form only. Submitting it does not send or save your details or reserve a place.",
+      "No. Submitting the form sends your details to our planning team so they can follow up. It does not reserve or hold any place.",
   },
 ];
 
@@ -97,12 +93,26 @@ export const Route = createFileRoute("/experiences/group")({
   component: GroupExperience,
 });
 
+const POPUP_TITLE = "Plan a group trip";
+const POPUP_DESCRIPTION =
+  "Tell us who is travelling and where you are considering, and a planner will get back to you.";
+
 function GroupExperience() {
+  const packagesQuery = usePackages({ category: "Group" });
+  const reviewsQuery = usePublishedReviews();
+  const groupStories = (reviewsQuery.data ?? []).filter((review) =>
+    ["dubai", "rajasthan", "andaman"].includes(review.destination),
+  );
+  const groupPackages = packagesQuery.data ?? [];
+  const featuredPackage = groupPackages[0];
+  const enquiryForm = useEnquiryFormSetting("Group");
   const {
     open: enquiryOpen,
     openManually,
     onOpenChange,
-  } = useSessionEnquiryDialog("dp:experience:group:enquiry-opened");
+  } = useSessionEnquiryDialog("dp:experience:group:enquiry-opened", {
+    enabled: enquiryForm.data?.popupEnabled ?? true,
+  });
 
   return (
     <>
@@ -161,8 +171,8 @@ function GroupExperience() {
           </div>
           <p className="max-w-2xl text-lg leading-relaxed text-muted-foreground md:justify-self-end">
             Group journeys start with the people going, the destination that interests them and the
-            kind of experience they want to share. Dream Planet’s current collection includes a
-            Dubai with Abu Dhabi group itinerary to explore.
+            kind of experience they want to share. Browse the published group journeys below to
+            compare their listed details.
           </p>
         </div>
       </section>
@@ -173,18 +183,23 @@ function GroupExperience() {
             {groupPackages.map((travelPackage) => (
               <PackageCard key={travelPackage.slug} p={travelPackage} tall />
             ))}
+            <PackageQueryNotice query={packagesQuery} />
+            {packagesQuery.isSuccess && groupPackages.length === 0 && (
+              <p className="text-sm text-muted-foreground" role="status">
+                No published group packages are available right now.
+              </p>
+            )}
           </div>
           <div className="order-1 lg:order-2 lg:pl-8">
             <p className="text-xs font-semibold uppercase tracking-[0.25em] text-primary">
               From the existing collection
             </p>
             <h2 className="mt-4 font-display text-4xl font-light leading-tight sm:text-5xl">
-              A shared route through Dubai and Abu Dhabi.
+              Explore published group journeys.
             </h2>
             <p className="mt-5 leading-relaxed text-muted-foreground">
-              This is the group package currently listed in Dream Planet’s data. Explore its
-              itinerary and inclusions for details; this page does not represent live departure or
-              seat availability.
+              Review each published itinerary and its inclusions for details; this page does not
+              represent live departure or seat availability.
             </p>
             {featuredPackage && (
               <div className="mt-7 border-y border-border py-5">
@@ -359,10 +374,12 @@ function GroupExperience() {
             Browse all stories <ArrowUpRight className="h-4 w-4" />
           </Link>
         </div>
-        <p className="mb-7 max-w-3xl rounded-xl border border-border bg-secondary/40 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-          These are sample stories from existing site data, not verified endorsements. They are
-          shown as examples and should be replaced with approved customer reviews.
-        </p>
+        <ReviewQueryNotice query={reviewsQuery} className="mb-7" />
+        {reviewsQuery.isSuccess && reviewsQuery.data.length > 0 && groupStories.length === 0 && (
+          <p className="mb-7 text-sm text-muted-foreground" role="status">
+            No published group traveller stories are available right now.
+          </p>
+        )}
         <div className="grid gap-6 md:grid-cols-3">
           {groupStories.map((review) => (
             <ReviewCard key={review.id} review={review} />
@@ -407,7 +424,8 @@ function GroupExperience() {
               Start with the journey you want to share.
             </h2>
             <p className="mt-5 max-w-2xl text-ink-foreground/70">
-              This is a demo enquiry. Your details will not be sent or saved.
+              Tell us who is travelling and where you have in mind; a planner will follow up with
+              options.
             </p>
           </div>
           <button
@@ -423,8 +441,8 @@ function GroupExperience() {
       <EnquiryDialog
         open={enquiryOpen}
         onOpenChange={onOpenChange}
-        title="Plan a group trip"
-        description="Tell us who is travelling and where you are considering. This demo form does not submit or save your information."
+        title={configuredCopy(enquiryForm.data?.popupHeading, POPUP_TITLE)}
+        description={configuredCopy(enquiryForm.data?.popupDescription, POPUP_DESCRIPTION)}
       >
         <GroupEnquiryForm />
       </EnquiryDialog>

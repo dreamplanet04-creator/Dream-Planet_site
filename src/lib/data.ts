@@ -1,23 +1,9 @@
 import type { ImgKey } from "./images";
 
-export const business = {
-  name: "Dream Planet Travel Agency",
-  tagline: "Travel for your soul",
-  address: "Unique Empire, Shop No. 16, Tirupati Nagar Phase No. 1, Virar West – 401303, Maharashtra",
-  phones: ["8390880831", "8983269562", "8850796538"],
-  email: "info@dreamplanettravel.in",
-  website: "www.dreamplanettravel.in",
-  whatsapp: "918390880831",
-};
-
-export const services = [
-  "Domestic & International Tours", "Group Tours", "Corporate Tours",
-  "Customized Holidays", "Flight & Travel Ticketing", "Forex",
-];
-
 export type Region = "domestic" | "international";
-export type Destination = { slug: string; name: string; region: Region; country: string; image: ImgKey; mood: string; blurb: string; bestTime: string };
+export type Destination = { slug: string; name: string; region: Region; country: string; image: string; mood: string; blurb: string; bestTime: string; itineraryPdf?: string | null };
 
+/** Legacy static destination catalog retained for review fixtures and import compatibility; live UI uses the destinations API. */
 export const destinations: Destination[] = [
   { slug: "kashmir", name: "Kashmir", region: "domestic", country: "India", image: "kashmir", mood: "Paradise on earth", bestTime: "Mar – Oct", blurb: "Shikaras gliding across Dal Lake, saffron fields and meadows rolling up to Himalayan snow." },
   { slug: "maldives", name: "Maldives", region: "international", country: "Maldives", image: "maldives", mood: "Barefoot luxury", bestTime: "Nov – Apr", blurb: "Overwater villas, impossible blues and evenings that end with the sound of the sea." },
@@ -33,7 +19,7 @@ export const destinations: Destination[] = [
 export type Category = "Honeymoon" | "Family" | "Adventure" | "Luxury" | "Group" | "Corporate" | "Spiritual";
 export type Day = { title: string; text: string };
 export type Pkg = {
-  slug: string; title: string; destination: string; image: ImgKey; gallery: ImgKey[];
+  slug: string; title: string; destination: string; image: string; gallery: string[];
   nights: number; days: number; price: number; priceNote: string; category: Category;
   popularity: number; summary: string; highlights: string[]; itinerary: Day[];
   inclusions: string[]; exclusions: string[]; info: string[]; fromItinerary?: boolean;
@@ -41,6 +27,7 @@ export type Pkg = {
   departures?: string[];
 };
 
+/** Legacy package fixtures retained for tests and compatibility; live package UI uses the API. */
 export const packages: Pkg[] = [
   {
     slug: "dubai-abu-dhabi-group-tour", title: "Dubai with Abu Dhabi", destination: "dubai", image: "dubai", gallery: ["dubai", "group", "hero"],
@@ -117,16 +104,7 @@ export const packages: Pkg[] = [
     inclusions: ["Hotels", "Breakfast", "Ferries", "Transfers"], exclusions: ["Airfare", "Water sports"], info: ["Sample package — final itinerary shared on enquiry"] },
 ];
 
-/**
- * Departure cities shown in the "Start your journey closer to home" section on the home page.
- * `slug` is what each package lists in its `departures` array, so journey counts, nights and
- * "starts from" prices on the home page always come from real packages — edit the packages,
- * not this list, to change the numbers.
- *
- * `image` points at the pastel landmark artwork registered in `src/lib/images.ts` (200×150, 4:3)
- * and is used as the card thumbnail. `hue` (an oklch hue angle) is only the fallback tint if a
- * city is added before its artwork exists — the tile then draws a generated flight-path instead.
- */
+/** Legacy departure-city fixtures retained for tests and compatibility; live city UI uses the API. */
 export type DepartureCity = {
   slug: string; name: string; code: string; landmark: string; hue: number; image?: ImgKey;
 };

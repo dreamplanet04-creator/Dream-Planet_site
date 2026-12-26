@@ -1,13 +1,31 @@
-// Local-only authentication (Phase 1), mirroring the local data layer in ./store.ts.
-// Accounts and the active session live in localStorage so the UI works without a backend.
-// Swap these functions for real API / Supabase / Firebase calls later — components only
-// import the functions and types from this file.
+// Website traveller authentication.
 //
-// Passwords are never stored in plain text: each account keeps a random salt plus a SHA-256
-// hash of `salt:password`. This is still a browser-only demo — real authentication has to be
-// validated on a server, so treat everything here as replaceable plumbing.
+// Google sign-in uses Firebase Auth (`GoogleAuthProvider` + `signInWithPopup`) and
+// Firebase's own persistence, rehydrated through `onAuthStateChanged`, so the
+// visitor stays signed in after a refresh. Email and password registration/sign-in
+// stay on the existing local account store in this browser, so both routes keep
+// working until a Website accounts API exists.
+//
+// This module is Website-only: CRM administrator authentication lives in the CRM
+// app (`CRM/screenshot-to-reality-main`) and is never shared or imported here.
+
+import {
+  createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  updateProfile,
+  type User as FirebaseUser,
+} from "firebase/auth";
+import { getFirebaseAuth, isFirebaseConfigured } from "@/lib/firebase";
+import { trackSignOut } from "@/lib/analytics";
 
 export type AuthProvider = "password" | "google";
+
+/** Shown whenever a protected form needs a signed-in visitor. */
+export const AUTH_REQUIRED_MESSAGE = "Please sign in to continue.";
 
 export type AuthUser = {
   id: string;
@@ -23,56 +41,14 @@ export type AuthSession = {
   issuedAt: string;
 };
 
-export type GoogleProfile = {
-  sub: string;
-  email: string;
-  name?: string;
-  picture?: string;
-};
-
 type Account = AuthUser & { salt: string; passwordHash: string };
-
-type GoogleTokenResponse = {
-  access_token?: string;
-  error?: string;
-  error_description?: string;
-};
-
-type GoogleTokenClient = {
-  requestAccessToken: (overrides?: { prompt?: string }) => void;
-};
-
-type GoogleOAuth2 = {
-  initTokenClient: (config: {
-    client_id: string;
-    scope: string;
-    callback: (response: GoogleTokenResponse) => void;
-    error_callback?: (error: { type?: string; message?: string }) => void;
-  }) => GoogleTokenClient;
-};
-
-declare global {
-  interface Window {
-    google?: { accounts?: { oauth2?: GoogleOAuth2 } };
-  }
-}
 
 const ACCOUNTS_KEY = "dp_auth_accounts";
 const SESSION_KEY = "dp_auth_session";
-const GOOGLE_SCRIPT = "https://accounts.google.com/gsi/client";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Public OAuth client id. Empty until the key is added to `.env` (see `.env.example`). */
-export const GOOGLE_CLIENT_ID: string = import.meta.env["VITE_GOOGLE_CLIENT_ID"] ?? "";
-
-/** True once a Google OAuth client id exists — until then Google sign-in runs locally. */
-export const isGoogleConfigured = GOOGLE_CLIENT_ID.trim().length > 0;
-
-/** Account used by the local Google demo (no OAuth keys required). */
-export const GOOGLE_DEMO_PROFILE = {
-  name: "Google Demo Traveller",
-  email: "google.demo@dreamplanet.local",
-} as const;
+/** True once the public Firebase Web config exists, which enables Google sign-in. */
+export const isGoogleConfigured: boolean = isFirebaseConfigured();
 
 /** Error with a message that is safe to show in the form. */
 export class AuthError extends Error {
@@ -186,14 +162,22 @@ function parseSession(raw: string | null): AuthSession | null {
   }
 }
 
-// useSyncExternalStore needs getSession() to return the same object until the stored
-// session actually changes, so the parsed session is memoised against the raw value.
+// useSyncExternalStore needs getSession() to return the same object until the session
+// actually changes, so the local session is memoised against its stored raw value and
+// the Firebase session is replaced only when its signed-in user changes.
 let cachedRaw: string | null | undefined;
 let cachedSession: AuthSession | null = null;
+let firebaseSession: AuthSession | null = null;
+let firebaseStarted = false;
+let firebaseReady = false;
 const listeners = new Set<() => void>();
 let storageBound = false;
 
-export function getSession(): AuthSession | null {
+function emit(): void {
+  for (const notify of listeners) notify();
+}
+
+function readLocalSession(): AuthSession | null {
   if (typeof window === "undefined") return null;
   const raw = localStorage.getItem(SESSION_KEY);
   if (raw !== cachedRaw) {
@@ -203,23 +187,116 @@ export function getSession(): AuthSession | null {
   return cachedSession;
 }
 
-/** Subscribes to session changes, including ones made in another browser tab. */
+function clearLocalSessionStorage(): void {
+  if (typeof window !== "undefined") localStorage.removeItem(SESSION_KEY);
+  cachedRaw = null;
+  cachedSession = null;
+}
+
+function sameUser(a: AuthUser, b: AuthUser): boolean {
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.email === b.email &&
+    a.provider === b.provider &&
+    a.createdAt === b.createdAt &&
+    (a.avatarUrl ?? "") === (b.avatarUrl ?? "")
+  );
+}
+
+function firebaseUserToAuthUser(user: FirebaseUser): AuthUser {
+  const email = (user.email ?? "").trim();
+  const displayName = (user.displayName ?? "").trim();
+  const name = displayName || email.split("@")[0] || "Traveller";
+  const creationTime = user.metadata?.creationTime;
+  const createdAt =
+    creationTime && !Number.isNaN(new Date(creationTime).getTime())
+      ? new Date(creationTime).toISOString()
+      : new Date().toISOString();
+  const providerIds = (user.providerData ?? []).map((entry) => entry.providerId);
+  const provider: AuthProvider = providerIds.includes("google.com") ? "google" : "password";
+  const mapped: AuthUser = { id: user.uid, name, email, provider, createdAt };
+  if (user.photoURL) mapped.avatarUrl = user.photoURL;
+  return mapped;
+}
+
+/** Stores a freshly authenticated Firebase profile and notifies subscribers. */
+function setFirebaseSession(user: AuthUser): void {
+  firebaseReady = true;
+  if (!firebaseSession || !sameUser(firebaseSession.user, user)) {
+    firebaseSession = { user, issuedAt: new Date().toISOString() };
+  }
+  clearLocalSessionStorage();
+  emit();
+}
+
+/** Applies an `onAuthStateChanged` emission to the reactive session. */
+function applyFirebaseUser(user: FirebaseUser | null): void {
+  firebaseReady = true;
+  if (!user) {
+    if (firebaseSession) firebaseSession = null;
+    emit();
+    return;
+  }
+  const nextUser = firebaseUserToAuthUser(user);
+  if (firebaseSession && sameUser(firebaseSession.user, nextUser)) {
+    emit();
+    return;
+  }
+  firebaseSession = { user: nextUser, issuedAt: new Date().toISOString() };
+  // A Firebase session replaces any local email/password session on this device.
+  clearLocalSessionStorage();
+  emit();
+}
+
+/** Starts the single Firebase auth listener that restores the persisted session. */
+function ensureFirebaseStarted(): void {
+  if (firebaseStarted || typeof window === "undefined") return;
+  firebaseStarted = true;
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    firebaseReady = true;
+    return;
+  }
+  onAuthStateChanged(auth, applyFirebaseUser);
+}
+
+export function getSession(): AuthSession | null {
+  if (typeof window === "undefined") return null;
+  if (isFirebaseConfigured()) return firebaseSession;
+  return readLocalSession() ?? firebaseSession;
+}
+
+/**
+ * True once the session is known: either a session exists, Firebase is not
+ * configured, or Firebase has emitted its initial auth state.
+ */
+export function getAuthReady(): boolean {
+  if (typeof window === "undefined") return false;
+  if (getSession()) return true;
+  if (!isFirebaseConfigured()) return true;
+  return firebaseReady;
+}
+
+/**
+ * Subscribes to session changes: Firebase's restored/signed-out state and local
+ * email sessions changed in another browser tab.
+ */
 export function subscribe(listener: () => void): () => void {
   if (!storageBound && typeof window !== "undefined") {
     storageBound = true;
     window.addEventListener("storage", (event) => {
-      if (event.key === null || event.key === SESSION_KEY) {
-        for (const notify of listeners) notify();
-      }
+      if (event.key === null || event.key === SESSION_KEY) emit();
     });
   }
+  ensureFirebaseStarted();
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
-function saveSession(session: AuthSession | null) {
+function saveLocalSession(session: AuthSession | null) {
   if (typeof window === "undefined") return;
   if (session) {
     const raw = JSON.stringify(session);
@@ -227,29 +304,17 @@ function saveSession(session: AuthSession | null) {
     cachedRaw = raw;
     cachedSession = session;
   } else {
-    localStorage.removeItem(SESSION_KEY);
-    cachedRaw = null;
-    cachedSession = null;
+    clearLocalSessionStorage();
   }
-  for (const notify of listeners) notify();
+  emit();
 }
 
-/** Creates a local account (email + password) and signs the visitor in. */
-export async function signUp({
-  name,
-  email,
-  password,
-}: {
-  name: string;
-  email: string;
-  password: string;
-}): Promise<AuthUser> {
-  const cleanName = name.trim();
-  const cleanEmail = normaliseEmail(email);
-  if (cleanName.length < 2) throw new AuthError("Please tell us your name.");
-  assertEmail(cleanEmail);
-  if (password.length < 8) throw new AuthError("Use at least 8 characters for your password.");
-
+/** Creates a local account (email + password) when Firebase is not configured. */
+async function localSignUp(
+  cleanName: string,
+  cleanEmail: string,
+  password: string,
+): Promise<AuthUser> {
   const accounts = readAccounts();
   if (accounts.some((account) => account.email === cleanEmail)) {
     throw new AuthError("An account with this email already exists. Try signing in instead.");
@@ -266,11 +331,96 @@ export async function signUp({
     passwordHash: await hashPassword(password, salt),
   };
   writeAccounts([...accounts, account]);
-  saveSession({ user: toUser(account), issuedAt: new Date().toISOString() });
+  saveLocalSession({ user: toUser(account), issuedAt: new Date().toISOString() });
   return toUser(account);
 }
 
-/** Signs in with the email + password saved on this device. */
+/** Signs in with the email + password saved on this device when Firebase is off. */
+async function localSignIn(cleanEmail: string, password: string): Promise<AuthUser> {
+  const account = readAccounts().find(
+    (candidate) => candidate.email === cleanEmail && candidate.provider === "password",
+  );
+  if (!account) {
+    throw new AuthError("We couldn't find an account with that email. Create one instead?");
+  }
+  if ((await hashPassword(password, account.salt)) !== account.passwordHash) {
+    throw new AuthError("That password doesn't match. Please try again.");
+  }
+  saveLocalSession({ user: toUser(account), issuedAt: new Date().toISOString() });
+  return toUser(account);
+}
+
+type FirebaseAuthClient = NonNullable<ReturnType<typeof getFirebaseAuth>>;
+
+/**
+ * Moves an account created by the old browser-local store into Firebase Auth on
+ * its first sign-in, so existing email/password accounts keep working.
+ */
+async function migrateLocalAccount(
+  auth: FirebaseAuthClient,
+  cleanEmail: string,
+  password: string,
+): Promise<AuthUser | null> {
+  const account = readAccounts().find(
+    (candidate) => candidate.email === cleanEmail && candidate.provider === "password",
+  );
+  if (!account) return null;
+  if ((await hashPassword(password, account.salt)) !== account.passwordHash) return null;
+
+  try {
+    const credential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    try {
+      await updateProfile(credential.user, { displayName: account.name });
+    } catch {
+      // The display name is cosmetic; the migrated account is still usable.
+    }
+    writeAccounts(readAccounts().filter((candidate) => candidate.email !== cleanEmail));
+    const mapped = firebaseUserToAuthUser(credential.user);
+    const user = mapped.name === account.name ? mapped : { ...mapped, name: account.name };
+    setFirebaseSession(user);
+    return user;
+  } catch {
+    return null;
+  }
+}
+
+/** Creates an email + password account and signs the visitor in. */
+export async function signUp({
+  name,
+  email,
+  password,
+}: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<AuthUser> {
+  const cleanName = name.trim();
+  const cleanEmail = normaliseEmail(email);
+  if (cleanName.length < 2) throw new AuthError("Please tell us your name.");
+  assertEmail(cleanEmail);
+  if (password.length < 8) throw new AuthError("Use at least 8 characters for your password.");
+
+  const auth = getFirebaseAuth();
+  if (!auth) return localSignUp(cleanName, cleanEmail, password);
+  ensureFirebaseStarted();
+
+  try {
+    const credential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    try {
+      await updateProfile(credential.user, { displayName: cleanName });
+    } catch {
+      // The display name is cosmetic; the account is already authenticated.
+    }
+    const mapped = firebaseUserToAuthUser(credential.user);
+    const user = mapped.name === cleanName ? mapped : { ...mapped, name: cleanName };
+    setFirebaseSession(user);
+    return user;
+  } catch (error) {
+    throw new AuthError(emailAuthErrorMessage(error));
+  }
+}
+
+/** Signs in with an email + password Firebase account. */
 export async function signIn({
   email,
   password,
@@ -282,140 +432,147 @@ export async function signIn({
   assertEmail(cleanEmail);
   if (!password) throw new AuthError("Please enter your password.");
 
-  const account = readAccounts().find(
-    (candidate) => candidate.email === cleanEmail && candidate.provider === "password",
-  );
-  if (!account) {
-    throw new AuthError("We couldn't find an account with that email. Create one instead?");
+  const auth = getFirebaseAuth();
+  if (!auth) return localSignIn(cleanEmail, password);
+  ensureFirebaseStarted();
+
+  try {
+    const credential = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    const user = firebaseUserToAuthUser(credential.user);
+    setFirebaseSession(user);
+    return user;
+  } catch (error) {
+    const migrated = await migrateLocalAccount(auth, cleanEmail, password);
+    if (migrated) return migrated;
+    throw new AuthError(emailAuthErrorMessage(error));
   }
-  if ((await hashPassword(password, account.salt)) !== account.passwordHash) {
-    throw new AuthError("That password doesn't match. Please try again.");
-  }
-
-  saveSession({ user: toUser(account), issuedAt: new Date().toISOString() });
-  return toUser(account);
-}
-
-/** Clears the local session. Accounts stay on the device so the visitor can sign back in. */
-export function signOut(): void {
-  saveSession(null);
-}
-
-function loadGoogleScript(src = GOOGLE_SCRIPT): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (typeof document === "undefined") {
-      reject(new AuthError("Google sign-in only works in the browser."));
-      return;
-    }
-    if (window.google?.accounts?.oauth2) {
-      resolve();
-      return;
-    }
-    const existing = document.querySelector<HTMLScriptElement>(`script[src="${src}"]`);
-    if (existing) {
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener(
-        "error",
-        () => reject(new AuthError("Couldn't load Google sign-in. Check your connection.")),
-        { once: true },
-      );
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = src;
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () =>
-      reject(new AuthError("Couldn't load Google sign-in. Check your connection."));
-    document.head.appendChild(script);
-  });
-}
-
-/** Opens Google's popup and reads the basic profile from the returned access token. */
-async function requestGoogleProfile(clientId: string): Promise<GoogleProfile> {
-  await loadGoogleScript();
-  const oauth2 = window.google?.accounts?.oauth2;
-  if (!oauth2) throw new AuthError("Google sign-in is unavailable right now.");
-
-  const accessToken = await new Promise<string>((resolve, reject) => {
-    const client = oauth2.initTokenClient({
-      client_id: clientId,
-      scope: "openid email profile",
-      callback: (response) => {
-        if (response.access_token) {
-          resolve(response.access_token);
-          return;
-        }
-        reject(
-          new AuthError(
-            response.error === "access_denied"
-              ? "Google sign-in was cancelled."
-              : "Google didn't return a session. Please try again.",
-          ),
-        );
-      },
-      error_callback: () =>
-        reject(new AuthError("Google sign-in was cancelled or blocked. Please try again.")),
-    });
-    client.requestAccessToken({ prompt: "select_account" });
-  });
-
-  const response = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!response.ok) throw new AuthError("Couldn't read your Google profile. Please try again.");
-
-  const data = (await response.json()) as Partial<GoogleProfile>;
-  if (!data.email) throw new AuthError("Google didn't share an email address for this account.");
-  return {
-    sub: data.sub ?? data.email,
-    email: data.email,
-    ...(data.name ? { name: data.name } : {}),
-    ...(data.picture ? { picture: data.picture } : {}),
-  };
-}
-
-function upsertGoogleAccount(profile: GoogleProfile): AuthUser {
-  const cleanEmail = normaliseEmail(profile.email);
-  assertEmail(cleanEmail);
-  const accounts = readAccounts();
-  const existing = accounts.find((account) => account.email === cleanEmail);
-  const fallbackName = cleanEmail.split("@")[0] ?? "Traveller";
-
-  const account: Account = {
-    id: existing?.id ?? (profile.sub ? `usr_google_${profile.sub}` : id()),
-    name: profile.name?.trim() || existing?.name || fallbackName,
-    email: cleanEmail,
-    provider: "google",
-    createdAt: existing?.createdAt ?? new Date().toISOString(),
-    salt: existing?.salt ?? "",
-    passwordHash: existing?.passwordHash ?? "",
-    ...(profile.picture
-      ? { avatarUrl: profile.picture }
-      : existing?.avatarUrl
-        ? { avatarUrl: existing.avatarUrl }
-        : {}),
-  };
-
-  writeAccounts(
-    existing
-      ? accounts.map((candidate) => (candidate.email === cleanEmail ? account : candidate))
-      : [...accounts, account],
-  );
-  saveSession({ user: toUser(account), issuedAt: new Date().toISOString() });
-  return toUser(account);
 }
 
 /**
- * Sign in with Google.
- *
- * - With `VITE_GOOGLE_CLIENT_ID` set, the real Google Identity Services popup runs and the
- *   returned profile is saved locally (tokens stay in memory; only the profile is persisted).
- * - Without keys, a local demo Google account is used so the flow can be tested end to end.
+ * Signs the visitor out of Firebase and clears any local fallback session.
+ * Local fallback accounts stay on the device so the visitor can sign back in.
+ */
+export async function signOut(): Promise<void> {
+  // Read the ID token before the session disappears so the sign-out can still be
+  // reported to the analytics collector; `requestIdToken` grabs the user synchronously,
+  // so awaiting it later is safe even though Firebase clears `currentUser` below.
+  const analyticsToken = requestIdToken(false).catch(() => null);
+  // Clear the visible session first so the header reacts immediately.
+  clearLocalSessionStorage();
+  firebaseSession = null;
+  emit();
+  // Local-only (non-Firebase) sessions have no token, so this sends nothing for them.
+  void trackSignOut(analyticsToken);
+  const auth = getFirebaseAuth();
+  if (!auth) return;
+  try {
+    await firebaseSignOut(auth);
+  } catch {
+    throw new AuthError("Couldn't sign out. Please try again.");
+  }
+}
+
+function readFirebaseErrorCode(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return "";
+}
+
+/** Visitor-facing wording for Firebase Google popup failures. */
+export const GOOGLE_AUTH_MESSAGES: Record<string, string> = {
+  "auth/popup-closed-by-user": "Google sign-in was cancelled.",
+  "auth/cancelled-popup-request": "Google sign-in was cancelled.",
+  "auth/popup-blocked":
+    "Your browser blocked the Google sign-in popup. Allow popups for this site and try again.",
+  "auth/account-exists-with-different-credential":
+    "An account already exists with this email using another sign-in method. Try signing in with email instead.",
+  "auth/operation-not-allowed": "Google sign-in isn't enabled for this Firebase project yet.",
+  "auth/unauthorized-domain":
+    "This domain isn't allowed for Google sign-in. Add it in the Firebase console.",
+  "auth/network-request-failed":
+    "Can't reach Google to sign in. Check your internet connection and try again.",
+  "auth/too-many-requests": "Too many sign-in attempts. Please wait a few minutes and try again.",
+  "auth/user-disabled": "This account has been disabled. Please contact Dream Planet.",
+  "auth/web-storage-unsupported":
+    "This browser is blocking storage, so Google sign-in can't keep you signed in. Enable site data and try again.",
+  "auth/invalid-api-key":
+    "The Firebase settings for this website are invalid. Check the VITE_FIREBASE_* values.",
+  "auth/api-key-not-valid.-please-pass-a-valid-api-key.":
+    "The Firebase settings for this website are invalid. Check the VITE_FIREBASE_* values.",
+};
+
+export function googleAuthErrorMessage(error: unknown): string {
+  if (error instanceof AuthError) return error.message;
+  const code = readFirebaseErrorCode(error);
+  return GOOGLE_AUTH_MESSAGES[code] ?? "Google sign-in didn't complete. Please try again.";
+}
+
+/** Visitor-facing wording for Firebase email/password failures. */
+export const EMAIL_AUTH_MESSAGES: Record<string, string> = {
+  "auth/invalid-credential":
+    "Email or password is incorrect. Please try again or create an account.",
+  "auth/wrong-password": "That password doesn't match. Please try again.",
+  "auth/user-not-found": "We couldn't find an account with that email. Create one instead?",
+  "auth/invalid-email": "Please enter a valid email address.",
+  "auth/missing-password": "Please enter your password.",
+  "auth/email-already-in-use": "An account with this email already exists. Try signing in instead.",
+  "auth/weak-password": "Use at least 8 characters for your password.",
+  "auth/operation-not-allowed":
+    "Email and password sign-in isn't enabled for this Firebase project yet.",
+  "auth/unauthorized-domain":
+    "This domain isn't allowed for Firebase sign-in. Add it in the Firebase console.",
+  "auth/network-request-failed":
+    "Can't reach Firebase to sign in. Check your internet connection and try again.",
+  "auth/too-many-requests": "Too many sign-in attempts. Please wait a few minutes and try again.",
+  "auth/user-disabled": "This account has been disabled. Please contact Dream Planet.",
+  "auth/invalid-api-key":
+    "The Firebase settings for this website are invalid. Check the VITE_FIREBASE_* values.",
+  "auth/api-key-not-valid.-please-pass-a-valid-api-key.":
+    "The Firebase settings for this website are invalid. Check the VITE_FIREBASE_* values.",
+};
+
+export function emailAuthErrorMessage(error: unknown): string {
+  if (error instanceof AuthError) return error.message;
+  const code = readFirebaseErrorCode(error);
+  return EMAIL_AUTH_MESSAGES[code] ?? "We couldn't sign you in. Please try again.";
+}
+
+/**
+ * Returns a freshly minted Firebase ID token for the signed-in visitor, or `null`
+ * when nobody is signed in. Protected form writes call this right before sending.
+ */
+export async function requestIdToken(forceRefresh = true): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!user) return null;
+  const token = await user.getIdToken(forceRefresh);
+  return typeof token === "string" && token.trim().length > 0 ? token : null;
+}
+
+/**
+ * Signs in with Google using Firebase Auth's popup flow (`GoogleAuthProvider` +
+ * `signInWithPopup`). Firebase persists the session, and `onAuthStateChanged`
+ * restores it after a refresh so the visitor stays signed in.
  */
 export async function signInWithGoogle(): Promise<AuthUser> {
-  if (!isGoogleConfigured)
-    return upsertGoogleAccount({ sub: "demo_google", ...GOOGLE_DEMO_PROFILE });
-  return upsertGoogleAccount(await requestGoogleProfile(GOOGLE_CLIENT_ID.trim()));
+  if (typeof window === "undefined") {
+    throw new AuthError("Google sign-in only works in the browser.");
+  }
+  const auth = getFirebaseAuth();
+  if (!auth) throw new AuthError("Google sign-in isn't configured on this website yet.");
+  ensureFirebaseStarted();
+
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  try {
+    const credential = await signInWithPopup(auth, provider);
+    const user = firebaseUserToAuthUser(credential.user);
+    setFirebaseSession(user);
+    return user;
+  } catch (error) {
+    throw new AuthError(googleAuthErrorMessage(error));
+  }
 }

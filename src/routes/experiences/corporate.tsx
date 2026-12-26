@@ -22,7 +22,9 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { destinations } from "@/lib/data";
+import { useDestinations, useEnquiryFormSetting } from "@/lib/api/queries";
+import { configuredCopy } from "@/lib/enquiry-forms";
+import { DestinationQueryNotice } from "@/components/site/DestinationQueryNotice";
 import { img } from "@/lib/images";
 
 const eventServices = [
@@ -62,10 +64,6 @@ const eventServices = [
     icon: GraduationCap,
   },
 ];
-
-const corporateDestinations = ["dubai", "kerala", "switzerland", "thailand"]
-  .map((slug) => destinations.find((destination) => destination.slug === slug))
-  .filter((destination) => destination !== undefined);
 
 const process = [
   {
@@ -107,9 +105,9 @@ const faqs = [
       "An approximate travel month, destination, delegate count, duration and budget range help describe your plans. Venue and logistics details are optional at this stage.",
   },
   {
-    question: "Is this enquiry form connected to a booking or CRM system?",
+    question: "What happens after I submit the form?",
     answer:
-      "No. This page currently contains a demo form only. Submitting it does not send or save your details.",
+      "Your details are sent to our team’s enquiry system and a planner follows up. The form does not create a booking or take payment.",
   },
 ];
 
@@ -134,12 +132,23 @@ export const Route = createFileRoute("/experiences/corporate")({
   component: CorporateExperience,
 });
 
+const POPUP_TITLE = "Plan your corporate journey";
+const POPUP_DESCRIPTION = "Share a few details about your event and our team will get back to you.";
+
 function CorporateExperience() {
+  const destinationsQuery = useDestinations();
+  const destinations = destinationsQuery.data ?? [];
+  const corporateDestinations = destinations.filter(({ slug }) =>
+    ["dubai", "kerala", "switzerland", "thailand"].includes(slug),
+  );
+  const enquiryForm = useEnquiryFormSetting("Corporate");
   const {
     open: enquiryOpen,
     openManually,
     onOpenChange,
-  } = useSessionEnquiryDialog("dp:experience:corporate:enquiry-opened");
+  } = useSessionEnquiryDialog("dp:experience:corporate:enquiry-opened", {
+    enabled: enquiryForm.data?.popupEnabled ?? true,
+  });
 
   return (
     <>
@@ -312,6 +321,7 @@ function CorporateExperience() {
             Browse all destinations <ArrowUpRight className="h-4 w-4" />
           </Link>
         </div>
+        <DestinationQueryNotice query={destinationsQuery} className="mt-5" />
         <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {corporateDestinations.map((destination, index) => (
             <Link
@@ -321,7 +331,7 @@ function CorporateExperience() {
               className={`group relative min-h-72 overflow-hidden rounded-[1.5rem] bg-ink text-ink-foreground ${index === 1 ? "lg:mt-10" : ""}`}
             >
               <R2Image
-                src={img[destination.image]}
+                src={destination.image}
                 alt={destination.name}
                 loading="lazy"
                 className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
@@ -460,8 +470,8 @@ function CorporateExperience() {
       <EnquiryDialog
         open={enquiryOpen}
         onOpenChange={onOpenChange}
-        title="Plan your corporate journey"
-        description="Share a few details about your event. This is a demo form; your information is not sent or saved."
+        title={configuredCopy(enquiryForm.data?.popupHeading, POPUP_TITLE)}
+        description={configuredCopy(enquiryForm.data?.popupDescription, POPUP_DESCRIPTION)}
       >
         <CorporateEnquiryForm />
       </EnquiryDialog>

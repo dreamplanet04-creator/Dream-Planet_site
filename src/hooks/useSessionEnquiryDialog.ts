@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AUTH_REQUIRED_MESSAGE } from "@/lib/auth";
+import { useAuth } from "@/hooks/use-auth";
+import { useAuthGate } from "@/hooks/use-auth-gate";
 
 const openedSessions = new Set<string>();
 
@@ -22,9 +25,21 @@ function markOpenedInSession(key: string) {
   }
 }
 
-export function useSessionEnquiryDialog(sessionKey: string, delayMs = 3000) {
+export interface SessionEnquiryDialogOptions {
+  /** How long a first-time visitor waits before the dialog opens by itself. */
+  delayMs?: number;
+  /** Set to false when the stored popup is switched off; manual opening still works. */
+  enabled?: boolean;
+}
+
+export function useSessionEnquiryDialog(
+  sessionKey: string,
+  { delayMs = 3000, enabled = true }: SessionEnquiryDialogOptions = {},
+) {
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { isSignedIn, ready } = useAuth();
+  const { requireAuth } = useAuthGate();
 
   const cancelTimer = useCallback(() => {
     if (timer.current !== null) {
@@ -36,7 +51,8 @@ export function useSessionEnquiryDialog(sessionKey: string, delayMs = 3000) {
   const markSessionOpened = useCallback(() => markOpenedInSession(sessionKey), [sessionKey]);
 
   useEffect(() => {
-    if (wasOpenedInSession(sessionKey)) return;
+    // The popup never auto-opens for signed-out visitors; form access needs sign-in.
+    if (!enabled || !ready || !isSignedIn || wasOpenedInSession(sessionKey)) return;
 
     timer.current = setTimeout(() => {
       timer.current = null;
@@ -45,13 +61,20 @@ export function useSessionEnquiryDialog(sessionKey: string, delayMs = 3000) {
     }, delayMs);
 
     return cancelTimer;
-  }, [cancelTimer, delayMs, markSessionOpened, sessionKey]);
+  }, [cancelTimer, delayMs, enabled, isSignedIn, markSessionOpened, ready, sessionKey]);
 
   const openManually = useCallback(() => {
     cancelTimer();
     markSessionOpened();
-    setOpen(true);
-  }, [cancelTimer, markSessionOpened]);
+    if (isSignedIn) {
+      setOpen(true);
+      return;
+    }
+    requireAuth({
+      message: AUTH_REQUIRED_MESSAGE,
+      onAuthenticated: () => setOpen(true),
+    });
+  }, [cancelTimer, isSignedIn, markSessionOpened, requireAuth]);
 
   const onOpenChange = useCallback(
     (nextOpen: boolean) => {

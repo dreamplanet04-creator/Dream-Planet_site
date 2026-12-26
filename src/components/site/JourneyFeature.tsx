@@ -1,9 +1,9 @@
-import { Link } from "@tanstack/react-router";
 import { useReducedMotion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { fireConfettiFireworks } from "@/lib/confetti";
 import { Eyebrow } from "./Reveal";
+import { PlanTripLink } from "./PlanTripLink";
 
 type JourneyFeatureProps = {
   eyebrow: string;
@@ -22,14 +22,13 @@ export function JourneyFeature({ eyebrow, title, description, linkText }: Journe
           <Eyebrow className="justify-center">{eyebrow}</Eyebrow>
           <h2 className="mt-5 text-4xl font-light leading-tight md:text-6xl">{title}</h2>
           <p className="mt-5 max-w-xl text-base text-muted-foreground md:text-lg">{description}</p>
-          <Link
-            to="/plan"
+          <PlanTripLink
             onClick={fireConfettiFireworks}
             className="mt-8 inline-flex items-center gap-2 rounded-full bg-primary px-7 py-3.5 text-sm font-semibold text-primary-foreground transition-transform hover:scale-105"
           >
             {linkText}
             <ArrowRight className="h-4 w-4" />
-          </Link>
+          </PlanTripLink>
         </div>
       </div>
     </section>

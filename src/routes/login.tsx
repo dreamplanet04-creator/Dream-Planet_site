@@ -6,6 +6,7 @@ import { R2Image } from "@/components/site/R2Image";
 import { getInitials, signOut, type AuthUser } from "@/lib/auth";
 import { useAuth } from "@/hooks/use-auth";
 import { AuthForm } from "@/components/site/AuthForm";
+import { PlanTripLink } from "@/components/site/PlanTripLink";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -57,21 +58,18 @@ function AccountPanel({ user }: { user: AuthUser }) {
       <div className="mt-6 space-y-2 text-sm text-muted-foreground">
         <p className="flex gap-2">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-          Your enquiries and reviews stay saved on this device.
+          Your enquiries and reviews stay linked to your signed-in account.
         </p>
         <p className="flex gap-2">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-          Cloud sync arrives once the accounts API is connected.
+          Google and email/password sign-in are powered by Firebase Authentication.
         </p>
       </div>
 
       <div className="mt-6 flex flex-wrap gap-2">
-        <Link
-          to="/plan"
-          className="rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/30 transition-transform hover:-translate-y-0.5"
-        >
+        <PlanTripLink className="rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/30 transition-transform hover:-translate-y-0.5">
           Plan a trip
-        </Link>
+        </PlanTripLink>
         <Link
           to="/packages"
           className="rounded-full border border-border px-5 py-2.5 text-sm font-medium transition-colors hover:bg-secondary"
@@ -83,8 +81,11 @@ function AccountPanel({ user }: { user: AuthUser }) {
       <button
         type="button"
         onClick={() => {
-          signOut();
-          toast.success("Signed out.");
+          void signOut()
+            .then(() => toast.success("Signed out."))
+            .catch((error) => {
+              toast.error(error instanceof Error ? error.message : "Couldn't sign out.");
+            });
         }}
         className="mt-5 inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-destructive"
       >
@@ -120,8 +121,8 @@ function LoginPage() {
             Your journeys, remembered.
           </h1>
           <p className="mt-5 max-w-xl text-lg text-ink-foreground/75">
-            Sign in to keep every enquiry, wishlist and itinerary in one place. Accounts are local
-            to this browser for now and move to the cloud when the accounts API goes live.
+            Sign in to keep every enquiry, wishlist and itinerary in one place. Continue with Google
+            or use your email and password — both are secured by Firebase Authentication.
           </p>
           <ul className="mt-8 space-y-4 text-sm text-ink-foreground/80">
             <li className="flex gap-3">
@@ -146,7 +147,9 @@ function LoginPage() {
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
               {user
-                ? "Your account, saved on this device."
+                ? user.provider === "google"
+                  ? "Signed in with your Google account."
+                  : "Your account, saved on this device."
                 : "Save your enquiries and pick up your plans where you left off."}
             </p>
           </div>

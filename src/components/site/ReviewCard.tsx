@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Quote, Star, Trash2 } from "lucide-react";
-import { destinationLabel, formatReviewDate, type Review } from "@/lib/reviews";
+import { formatReviewDate, reviewDestinationLabel, type Review } from "@/lib/reviews";
 import { R2Image } from "@/components/site/R2Image";
 
 /** Five stars, filled to the nearest whole rating. */
@@ -59,7 +59,7 @@ export function ReviewCard({
       .map((w) => w[0] ?? "")
       .join("")
       .toUpperCase() || "DP";
-  const place = destinationLabel(review.destination);
+  const place = reviewDestinationLabel(review);
 
   return (
     <article
@@ -146,7 +146,7 @@ export function ReviewCard({
           <p className="text-sm font-bold uppercase tracking-wide text-primary">{review.name}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {formatReviewDate(review.createdAt)}
-            {review.destination ? ` · ${place}` : ""}
+            {place ? ` · ${place}` : ""}
           </p>
           {onDelete && (
             <button

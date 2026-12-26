@@ -1,6 +1,8 @@
-import { destinations, departureCities } from "@/lib/data";
+import { useDepartureCities, useDestinations } from "@/lib/api/queries";
+import { DestinationSelect } from "@/components/site/DestinationSelect";
+import { DepartureCityQueryNotice } from "@/components/site/DepartureCityQueryNotice";
 import {
-  DemoExperienceEnquiryForm,
+  ExperienceEnquiryForm,
   experienceFieldClass,
   experienceLabelClass,
 } from "@/components/site/ExperienceEnquiryForm";
@@ -13,8 +15,15 @@ const interests = [
 ];
 
 export function AdventureEnquiryForm() {
+  const destinationsQuery = useDestinations();
+  const citiesQuery = useDepartureCities();
+  const destinations = destinationsQuery.data ?? [];
+  const cities = citiesQuery.data ?? [];
   return (
-    <DemoExperienceEnquiryForm>
+    <ExperienceEnquiryForm
+      type="Adventure"
+      context={{ destinations, departureCities: cities }}
+    >
       <label className={experienceLabelClass}>
         Full name
         <input
@@ -50,19 +59,13 @@ export function AdventureEnquiryForm() {
           required
         />
       </label>
-      <label className={experienceLabelClass}>
-        Preferred destination
-        <select name="destination" defaultValue="" className={experienceFieldClass} required>
-          <option value="" disabled>
-            Choose a destination
-          </option>
-          {destinations.map((destination) => (
-            <option key={destination.slug} value={destination.name}>
-              {destination.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <DestinationSelect
+        query={destinationsQuery}
+        label="Preferred destination"
+        labelClassName={experienceLabelClass}
+        selectClassName={experienceFieldClass}
+        required
+      />
       <fieldset className={`${experienceLabelClass} sm:col-span-2`}>
         <legend>Adventure activities / interests</legend>
         <p className="mt-1 text-xs font-normal normal-case tracking-normal text-muted-foreground">
@@ -123,12 +126,16 @@ export function AdventureEnquiryForm() {
         Departure city
         <select name="departureCity" defaultValue="" className={experienceFieldClass}>
           <option value="">Not decided</option>
-          {departureCities.map((city) => (
+          {citiesQuery.isPending && <option disabled>Loading published departure cities…</option>}
+          {citiesQuery.isError && <option disabled>Departure cities unavailable</option>}
+          {citiesQuery.isSuccess && cities.length === 0 && <option disabled>No published departure cities</option>}
+          {cities.map((city) => (
             <option key={city.slug} value={city.name}>
               {city.name}
             </option>
           ))}
         </select>
+        <DepartureCityQueryNotice query={citiesQuery} className="mt-2" />
       </label>
       <label className={experienceLabelClass}>
         Approximate budget per person
@@ -150,6 +157,6 @@ export function AdventureEnquiryForm() {
           placeholder="Share any considerations or preferences"
         />
       </label>
-    </DemoExperienceEnquiryForm>
+    </ExperienceEnquiryForm>
   );
 }

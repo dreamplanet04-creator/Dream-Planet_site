@@ -1,13 +1,16 @@
-import { destinations } from "@/lib/data";
+import { useDestinations } from "@/lib/api/queries";
+import { DestinationSelect } from "@/components/site/DestinationSelect";
 import {
-  DemoExperienceEnquiryForm,
+  ExperienceEnquiryForm,
   experienceFieldClass,
   experienceLabelClass,
 } from "@/components/site/ExperienceEnquiryForm";
 
 export function LuxuryEnquiryForm() {
+  const destinationsQuery = useDestinations();
+  const destinations = destinationsQuery.data ?? [];
   return (
-    <DemoExperienceEnquiryForm>
+    <ExperienceEnquiryForm type="Luxury" context={{ destinations }}>
       <label className={experienceLabelClass}>
         Full name
         <input
@@ -43,19 +46,13 @@ export function LuxuryEnquiryForm() {
           required
         />
       </label>
-      <label className={experienceLabelClass}>
-        Preferred destination
-        <select name="destination" defaultValue="" className={experienceFieldClass} required>
-          <option value="" disabled>
-            Choose a destination
-          </option>
-          {destinations.map((destination) => (
-            <option key={destination.slug} value={destination.name}>
-              {destination.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <DestinationSelect
+        query={destinationsQuery}
+        label="Preferred destination"
+        labelClassName={experienceLabelClass}
+        selectClassName={experienceFieldClass}
+        required
+      />
       <label className={experienceLabelClass}>
         Travel month
         <input name="travelMonth" type="month" className={experienceFieldClass} />
@@ -120,6 +117,6 @@ export function LuxuryEnquiryForm() {
           placeholder="Share any preferences or details important to your stay"
         />
       </label>
-    </DemoExperienceEnquiryForm>
+    </ExperienceEnquiryForm>
   );
 }

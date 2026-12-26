@@ -38,8 +38,9 @@ function GoogleGlyph({ className = "h-4 w-4" }: { className?: string }) {
 }
 
 /**
- * Sign in / create account form. Uses the local auth layer in `@/lib/auth`, so every action
- * is saved on this device until a real accounts API (and Google OAuth keys) are connected.
+ * Sign in / create account form. Google sign-in runs through Firebase Auth; email
+ * and password registration/sign-in use the local account store in `@/lib/auth`
+ * until a Website accounts API exists.
  */
 export function AuthForm({
   onSuccess,
@@ -114,8 +115,8 @@ export function AuthForm({
       </button>
       {!isGoogleConfigured && (
         <p className="mt-2 text-center text-[11px] text-muted-foreground">
-          Local demo Google account — real sign-in activates once{" "}
-          <code className="font-mono">VITE_GOOGLE_CLIENT_ID</code> is set.
+          Google sign-in needs the Firebase web settings (
+          <code className="font-mono">VITE_FIREBASE_*</code>).
         </p>
       )}
 
@@ -225,7 +226,9 @@ export function AuthForm({
       </form>
 
       <p className="mt-4 text-center text-xs text-muted-foreground">
-        Accounts are saved in this browser only until the accounts API is connected.
+        {isGoogleConfigured
+          ? "Google and email accounts are secured by Firebase Authentication."
+          : "Email accounts are saved in this browser only until Firebase is configured."}
       </p>
     </div>
   );

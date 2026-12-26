@@ -1,13 +1,19 @@
-import { destinations, departureCities } from "@/lib/data";
+import { useDepartureCities, useDestinations } from "@/lib/api/queries";
+import { DestinationSelect } from "@/components/site/DestinationSelect";
+import { DepartureCityQueryNotice } from "@/components/site/DepartureCityQueryNotice";
 import {
-  DemoExperienceEnquiryForm,
+  ExperienceEnquiryForm,
   experienceFieldClass,
   experienceLabelClass,
 } from "@/components/site/ExperienceEnquiryForm";
 
 export function FamilyEnquiryForm() {
+  const destinationsQuery = useDestinations();
+  const citiesQuery = useDepartureCities();
+  const destinations = destinationsQuery.data ?? [];
+  const cities = citiesQuery.data ?? [];
   return (
-    <DemoExperienceEnquiryForm>
+    <ExperienceEnquiryForm type="Family" context={{ destinations, departureCities: cities }}>
       <label className={experienceLabelClass}>
         Full name
         <input
@@ -43,19 +49,13 @@ export function FamilyEnquiryForm() {
           required
         />
       </label>
-      <label className={experienceLabelClass}>
-        Destination
-        <select name="destination" defaultValue="" className={experienceFieldClass} required>
-          <option value="" disabled>
-            Choose a destination
-          </option>
-          {destinations.map((destination) => (
-            <option key={destination.slug} value={destination.name}>
-              {destination.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <DestinationSelect
+        query={destinationsQuery}
+        label="Destination"
+        labelClassName={experienceLabelClass}
+        selectClassName={experienceFieldClass}
+        required
+      />
       <label className={experienceLabelClass}>
         Travel month
         <input name="travelMonth" type="month" className={experienceFieldClass} />
@@ -108,12 +108,16 @@ export function FamilyEnquiryForm() {
         Departure city
         <select name="departureCity" defaultValue="" className={experienceFieldClass}>
           <option value="">Not decided</option>
-          {departureCities.map((city) => (
+          {citiesQuery.isPending && <option disabled>Loading published departure cities…</option>}
+          {citiesQuery.isError && <option disabled>Departure cities unavailable</option>}
+          {citiesQuery.isSuccess && cities.length === 0 && <option disabled>No published departure cities</option>}
+          {cities.map((city) => (
             <option key={city.slug} value={city.name}>
               {city.name}
             </option>
           ))}
         </select>
+        <DepartureCityQueryNotice query={citiesQuery} className="mt-2" />
       </label>
       <label className={experienceLabelClass}>
         Approximate budget per person
@@ -135,6 +139,6 @@ export function FamilyEnquiryForm() {
           placeholder="Share any needs or preferences for your family"
         />
       </label>
-    </DemoExperienceEnquiryForm>
+    </ExperienceEnquiryForm>
   );
 }

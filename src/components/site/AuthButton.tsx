@@ -4,14 +4,8 @@ import { ChevronDown, LogIn, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { getInitials, signOut } from "@/lib/auth";
 import { useAuth } from "@/hooks/use-auth";
-import { AuthForm } from "./AuthForm";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { useOptionalAuthGate } from "@/hooks/use-auth-gate";
+import { AuthDialog } from "./AuthDialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,6 +22,7 @@ import {
  */
 export function AuthButton({ light = false }: { light?: boolean }) {
   const { user } = useAuth();
+  const gate = useOptionalAuthGate();
   const [open, setOpen] = useState(false);
   const borderCls = light
     ? "border-ink-foreground/45 bg-ink/10 text-ink-foreground backdrop-blur-sm"
@@ -69,8 +64,11 @@ export function AuthButton({ light = false }: { light?: boolean }) {
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => {
-              signOut();
-              toast.success("Signed out.");
+              void signOut()
+                .then(() => toast.success("Signed out."))
+                .catch((error) => {
+                  toast.error(error instanceof Error ? error.message : "Couldn't sign out.");
+                });
             }}
           >
             <LogOut className="mr-2 h-4 w-4" /> Sign out
@@ -84,7 +82,7 @@ export function AuthButton({ light = false }: { light?: boolean }) {
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => (gate ? gate.openSignIn() : setOpen(true))}
         aria-label="Sign in"
         className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 py-2 text-sm font-medium transition-colors sm:px-4 ${borderCls} ${hoverCls}`}
       >
@@ -92,21 +90,7 @@ export function AuthButton({ light = false }: { light?: boolean }) {
         <span className="hidden sm:inline">Sign in</span>
       </button>
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-md gap-0 rounded-3xl border-border bg-card p-0 sm:rounded-3xl">
-          <div className="p-6 sm:p-8">
-            <DialogHeader className="mb-6 text-left">
-              <DialogTitle className="font-display text-2xl font-normal">
-                Your travel account
-              </DialogTitle>
-              <DialogDescription>
-                Sign in to keep your enquiries and plans together.
-              </DialogDescription>
-            </DialogHeader>
-            <AuthForm onSuccess={() => setOpen(false)} />
-          </div>
-        </DialogContent>
-      </Dialog>
+      {!gate && <AuthDialog open={open} onOpenChange={setOpen} onSuccess={() => setOpen(false)} />}
     </>
   );
 }

@@ -1,15 +1,30 @@
-import { destinations, departureCities, packages } from "@/lib/data";
+import { useState } from "react";
+import { useDepartureCities, useDestinations, usePackages } from "@/lib/api/queries";
+import { DestinationQueryNotice } from "@/components/site/DestinationQueryNotice";
+import { DepartureCityQueryNotice } from "@/components/site/DepartureCityQueryNotice";
+import { PackageQueryNotice } from "@/components/site/PackageQueryNotice";
 import {
-  DemoExperienceEnquiryForm,
+  ExperienceEnquiryForm,
   experienceFieldClass,
   experienceLabelClass,
 } from "@/components/site/ExperienceEnquiryForm";
-
-const groupPackages = packages.filter((travelPackage) => travelPackage.category === "Group");
+import { CUSTOM_DESTINATION_MAX_LENGTH, OTHER_DESTINATION_VALUE } from "@/lib/enquiry-forms";
 
 export function GroupEnquiryForm() {
+  const destinationsQuery = useDestinations();
+  const citiesQuery = useDepartureCities();
+  const packagesQuery = usePackages({ category: "Group" });
+  const destinations = destinationsQuery.data ?? [];
+  const cities = citiesQuery.data ?? [];
+  const groupPackages = packagesQuery.data ?? [];
+  const [selection, setSelection] = useState("");
+  const [customDestination, setCustomDestination] = useState("");
+  const otherDestinationSelected = selection === OTHER_DESTINATION_VALUE;
   return (
-    <DemoExperienceEnquiryForm>
+    <ExperienceEnquiryForm
+      type="Group"
+      context={{ destinations, departureCities: cities, packages: groupPackages }}
+    >
       <label className={experienceLabelClass}>
         Full name
         <input
@@ -49,7 +64,12 @@ export function GroupEnquiryForm() {
         Selected package / destination
         <select
           name="packageOrDestination"
-          defaultValue=""
+          value={selection}
+          onChange={(event) => {
+            const next = event.target.value;
+            setSelection(next);
+            if (next !== OTHER_DESTINATION_VALUE) setCustomDestination("");
+          }}
           className={experienceFieldClass}
           required
         >
@@ -64,14 +84,36 @@ export function GroupEnquiryForm() {
             ))}
           </optgroup>
           <optgroup label="Other Dream Planet destinations">
+            {destinationsQuery.isPending && <option disabled>Loading published destinations…</option>}
+            {destinationsQuery.isError && <option disabled>Destinations unavailable</option>}
             {destinations.map((destination) => (
               <option key={destination.slug} value={`destination:${destination.slug}`}>
                 {destination.name}
               </option>
             ))}
+            <option value={OTHER_DESTINATION_VALUE}>Other destination</option>
           </optgroup>
         </select>
+        <PackageQueryNotice query={packagesQuery} className="mt-2 normal-case tracking-normal" />
+        <DestinationQueryNotice query={destinationsQuery} className="mt-2 normal-case tracking-normal" />
       </label>
+      {otherDestinationSelected ? (
+        <label className={experienceLabelClass}>
+          Enter your destination
+          <input
+            name="customDestination"
+            value={customDestination}
+            onChange={(event) => setCustomDestination(event.target.value)}
+            className={experienceFieldClass}
+            placeholder="e.g. Japan, Singapore, Vietnam"
+            maxLength={CUSTOM_DESTINATION_MAX_LENGTH}
+            autoComplete="off"
+            required
+            pattern=".*\S.*"
+            title="Enter your destination."
+          />
+        </label>
+      ) : null}
       <label className={experienceLabelClass}>
         Group type
         <select name="groupType" defaultValue="" className={experienceFieldClass} required>
@@ -105,12 +147,16 @@ export function GroupEnquiryForm() {
         Departure city
         <select name="departureCity" defaultValue="" className={experienceFieldClass}>
           <option value="">Not decided</option>
-          {departureCities.map((city) => (
+          {citiesQuery.isPending && <option disabled>Loading published departure cities…</option>}
+          {citiesQuery.isError && <option disabled>Departure cities unavailable</option>}
+          {citiesQuery.isSuccess && cities.length === 0 && <option disabled>No published departure cities</option>}
+          {cities.map((city) => (
             <option key={city.slug} value={city.name}>
               {city.name}
             </option>
           ))}
         </select>
+        <DepartureCityQueryNotice query={citiesQuery} className="mt-2" />
       </label>
       <label className={experienceLabelClass}>
         Room-sharing preference
@@ -142,6 +188,6 @@ export function GroupEnquiryForm() {
           placeholder="Tell us what your group would like to plan"
         />
       </label>
-    </DemoExperienceEnquiryForm>
+    </ExperienceEnquiryForm>
   );
 }

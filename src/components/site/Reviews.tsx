@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
-import { filterReviews, mergeReviews, ratingSummary, reviewCategories } from "@/lib/reviews";
-import { listReviews, type Review } from "@/lib/store";
+import { usePublishedReviews } from "@/lib/api/queries";
+import { ReviewQueryNotice } from "@/components/site/ReviewQueryNotice";
+import { filterReviews, ratingSummary, reviewCategories } from "@/lib/reviews";
 import { Eyebrow } from "./Reveal";
 import { ReviewCard } from "./ReviewCard";
 import { ReviewTabs } from "./ReviewTabs";
@@ -12,14 +13,11 @@ import { ReviewTabs } from "./ReviewTabs";
  * below, and a See all button that hands over to the full /testimonials page.
  */
 export function Reviews() {
-  const [mine, setMine] = useState<Review[]>([]);
+  const reviewsQuery = usePublishedReviews();
   const [cat, setCat] = useState("all");
   const rail = useRef<HTMLDivElement>(null);
 
-  // localStorage only exists in the browser, so read the visitor's own reviews after mount.
-  useEffect(() => setMine(listReviews()), []);
-
-  const all = useMemo(() => mergeReviews(mine), [mine]);
+  const all = useMemo(() => reviewsQuery.data ?? [], [reviewsQuery.data]);
   const categories = useMemo(() => reviewCategories(all), [all]);
   const list = useMemo(() => filterReviews(all, cat), [all, cat]);
   const summary = useMemo(() => ratingSummary(all), [all]);
@@ -48,13 +46,18 @@ export function Reviews() {
             Dream Planet <em className="text-gold">stories</em>
           </h2>
           <p className="mx-auto mt-4 max-w-2xl text-ink-foreground/70">
-            Customer satisfaction is the only measure we trust. {summary.count} travellers have
-            shared their journeys — read a few, or add your own.
+            {reviewsQuery.isSuccess && summary.count > 0
+              ? `${summary.count} published traveller ${
+                  summary.count === 1 ? "story is" : "stories are"
+                } shared here.`
+              : "Published traveller stories from our customers."}
           </p>
         </div>
 
         <div className="mt-9">
-          <ReviewTabs categories={categories} active={cat} onChange={pick} />
+          {reviewsQuery.isSuccess && (
+            <ReviewTabs categories={categories} active={cat} onChange={pick} />
+          )}
         </div>
 
         <div className="relative mt-8">
@@ -91,19 +94,21 @@ export function Reviews() {
               </div>
             ))}
           </div>
-          {list.length === 0 && (
+          {reviewsQuery.isSuccess && all.length > 0 && list.length === 0 && (
             <p className="py-16 text-center text-ink-foreground/70">
-              No stories for this destination yet — yours could be the first.
+              No published stories for this destination yet.
             </p>
           )}
         </div>
+        <ReviewQueryNotice query={reviewsQuery} className="mt-6" />
 
         <div className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Link
             to="/testimonials"
             className="inline-flex items-center gap-2 rounded-full bg-primary px-8 py-3.5 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/30 transition-transform hover:-translate-y-0.5"
           >
-            See all {summary.count} stories <ArrowUpRight className="h-4 w-4" />
+            {reviewsQuery.isSuccess ? `See all ${summary.count} stories` : "See all stories"}{" "}
+            <ArrowUpRight className="h-4 w-4" />
           </Link>
           <Link
             to="/testimonials"

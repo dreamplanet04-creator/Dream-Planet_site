@@ -21,33 +21,22 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { useSessionEnquiryDialog } from "@/hooks/useSessionEnquiryDialog";
-import { destinations, packages } from "@/lib/data";
+import {
+  useDestinations,
+  useEnquiryFormSetting,
+  usePackages,
+  usePublishedReviews,
+} from "@/lib/api/queries";
+import { configuredCopy } from "@/lib/enquiry-forms";
+import { DestinationQueryNotice } from "@/components/site/DestinationQueryNotice";
+import { PackageQueryNotice } from "@/components/site/PackageQueryNotice";
+import { ReviewQueryNotice } from "@/components/site/ReviewQueryNotice";
 import { img } from "@/lib/images";
-import { seedReviews } from "@/lib/reviews";
-
-const adventureDestinations = ["thailand", "andaman", "kashmir"]
-  .map((slug) => destinations.find((destination) => destination.slug === slug))
-  .filter((destination) => destination !== undefined);
-const adventurePackages = packages.filter(
-  (travelPackage) => travelPackage.category === "Adventure",
-);
-const adventureStories = seedReviews.filter((review) =>
-  ["thailand", "andaman", "kashmir"].includes(review.destination),
-);
-const itineraryHighlights = adventurePackages.flatMap((travelPackage) =>
-  travelPackage.highlights.map((highlight) => ({
-    title: highlight,
-    packageTitle: travelPackage.title,
-    destination: destinations.find((destination) => destination.slug === travelPackage.destination)
-      ?.name,
-  })),
-);
-
 const faqs = [
   {
     question: "Which activities are currently shown in Dream Planet adventure packages?",
     answer:
-      "The existing Thailand Island Hopper package lists a Phi Phi speedboat, James Bond Island, Krabi four islands and night markets. Check its itinerary for the details and exclusions.",
+      "Published adventure packages show their activities in each package’s highlights and itinerary. Check the package details and exclusions before making plans.",
   },
   {
     question: "Are activities or difficulty levels guaranteed?",
@@ -62,7 +51,7 @@ const faqs = [
   {
     question: "Does this form book a trip or send my details?",
     answer:
-      "No. This demo form does not submit, send or save your information, and no booking is made.",
+      "It sends your details to our planning team so they can follow up. No booking is made and no payment is taken through the form.",
   },
 ];
 
@@ -88,12 +77,39 @@ export const Route = createFileRoute("/experiences/adventure")({
   component: AdventureExperience,
 });
 
+const POPUP_TITLE = "Plan an adventure trip";
+const POPUP_DESCRIPTION =
+  "Share your interests and preferred level of activity and a planner will get back to you.";
+
 function AdventureExperience() {
+  const destinationsQuery = useDestinations();
+  const packagesQuery = usePackages({ category: "Adventure" });
+  const reviewsQuery = usePublishedReviews();
+  const adventureStories = (reviewsQuery.data ?? []).filter((review) =>
+    ["thailand", "andaman", "kashmir"].includes(review.destination),
+  );
+  const adventurePackages = packagesQuery.data ?? [];
+  const destinations = destinationsQuery.data ?? [];
+  const adventureDestinations = destinations.filter(({ slug }) =>
+    ["thailand", "andaman", "kashmir"].includes(slug),
+  );
+  const itineraryHighlights = adventurePackages.flatMap((travelPackage) =>
+    travelPackage.highlights.map((highlight) => ({
+      title: highlight,
+      packageTitle: travelPackage.title,
+      destination: destinations.find(
+        (destination) => destination.slug === travelPackage.destination,
+      )?.name,
+    })),
+  );
+  const enquiryForm = useEnquiryFormSetting("Adventure");
   const {
     open: enquiryOpen,
     openManually,
     onOpenChange,
-  } = useSessionEnquiryDialog("dp:experience:adventure:enquiry-opened");
+  } = useSessionEnquiryDialog("dp:experience:adventure:enquiry-opened", {
+    enabled: enquiryForm.data?.popupEnabled ?? true,
+  });
 
   return (
     <>
@@ -189,6 +205,7 @@ function AdventureExperience() {
               Browse every destination <ArrowUpRight className="h-4 w-4" />
             </Link>
           </div>
+          <DestinationQueryNotice query={destinationsQuery} className="mb-5" />
           <div className="grid gap-4 md:grid-cols-3">
             {adventureDestinations.map((destination, index) => (
               <Link
@@ -198,7 +215,7 @@ function AdventureExperience() {
                 className={`group relative min-h-[360px] overflow-hidden rounded-[1.75rem] bg-ink text-ink-foreground ${index === 1 ? "md:mt-12" : ""}`}
               >
                 <R2Image
-                  src={img[destination.image]}
+                  src={destination.image}
                   alt={destination.name}
                   loading="lazy"
                   className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
@@ -246,6 +263,12 @@ function AdventureExperience() {
             {adventurePackages.map((travelPackage) => (
               <PackageCard key={travelPackage.slug} p={travelPackage} tall />
             ))}
+            <PackageQueryNotice query={packagesQuery} />
+            {packagesQuery.isSuccess && adventurePackages.length === 0 && (
+              <p className="text-sm text-muted-foreground" role="status">
+                No published adventure packages are available right now.
+              </p>
+            )}
             <div className="border-y border-border py-5">
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
                 Itinerary highlights
@@ -383,10 +406,14 @@ function AdventureExperience() {
             Read all traveller stories <ArrowUpRight className="h-4 w-4" />
           </Link>
         </div>
-        <p className="mb-7 max-w-3xl rounded-xl border border-border bg-secondary/40 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-          These are sample stories from existing site data, not verified endorsements. Replace them
-          with approved customer reviews before presenting them as testimonials.
-        </p>
+        <ReviewQueryNotice query={reviewsQuery} className="mb-7" />
+        {reviewsQuery.isSuccess &&
+          reviewsQuery.data.length > 0 &&
+          adventureStories.length === 0 && (
+            <p className="mb-7 text-sm text-muted-foreground" role="status">
+              No published adventure traveller stories are available right now.
+            </p>
+          )}
         <div className="grid gap-6 md:grid-cols-3">
           {adventureStories.map((review) => (
             <ReviewCard key={review.id} review={review} />
@@ -431,7 +458,8 @@ function AdventureExperience() {
               Where will curiosity take you?
             </h2>
             <p className="mt-5 max-w-2xl text-primary-foreground/80">
-              This is a demo enquiry. Your details will not be sent or saved.
+              Share your interests and preferred level of activity; a planner will follow up with
+              next steps.
             </p>
           </div>
           <button
@@ -447,8 +475,8 @@ function AdventureExperience() {
       <EnquiryDialog
         open={enquiryOpen}
         onOpenChange={onOpenChange}
-        title="Plan an adventure trip"
-        description="Share your interests and preferred level of activity. This is a demo form; your information is not sent or saved."
+        title={configuredCopy(enquiryForm.data?.popupHeading, POPUP_TITLE)}
+        description={configuredCopy(enquiryForm.data?.popupDescription, POPUP_DESCRIPTION)}
       >
         <AdventureEnquiryForm />
       </EnquiryDialog>

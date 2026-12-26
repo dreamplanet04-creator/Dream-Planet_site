@@ -22,20 +22,17 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { useSessionEnquiryDialog } from "@/hooks/useSessionEnquiryDialog";
-import { destinations, packages } from "@/lib/data";
+import {
+  useDestinations,
+  useEnquiryFormSetting,
+  usePackages,
+  usePublishedReviews,
+} from "@/lib/api/queries";
+import { configuredCopy } from "@/lib/enquiry-forms";
+import { DestinationQueryNotice } from "@/components/site/DestinationQueryNotice";
+import { PackageQueryNotice } from "@/components/site/PackageQueryNotice";
+import { ReviewQueryNotice } from "@/components/site/ReviewQueryNotice";
 import { img } from "@/lib/images";
-import { seedReviews } from "@/lib/reviews";
-
-const honeymoonDestinations = ["maldives", "bali", "kashmir", "switzerland"]
-  .map((slug) => destinations.find((destination) => destination.slug === slug))
-  .filter((destination) => destination !== undefined);
-
-const honeymoonPackages = packages.filter(
-  (travelPackage) => travelPackage.category === "Honeymoon",
-);
-const honeymoonStories = seedReviews.filter((review) =>
-  ["maldives", "kashmir"].includes(review.destination),
-);
 
 const planningSteps = [
   {
@@ -79,7 +76,7 @@ const faqs = [
   {
     question: "Does this form book a trip or send my details?",
     answer:
-      "No. This is a demo form only. It does not submit, send or save your details, and no booking is made.",
+      "It sends your details to our planning team so they can follow up. No booking is made and no payment is taken through the form.",
   },
 ];
 
@@ -104,12 +101,30 @@ export const Route = createFileRoute("/experiences/honeymoon")({
   component: HoneymoonExperience,
 });
 
+const POPUP_TITLE = "Plan a honeymoon that feels like you";
+const POPUP_DESCRIPTION =
+  "Share a few preferences to start imagining your trip and a planner will get back to you.";
+
 function HoneymoonExperience() {
+  const destinationsQuery = useDestinations();
+  const packagesQuery = usePackages({ category: "Honeymoon" });
+  const reviewsQuery = usePublishedReviews();
+  const honeymoonStories = (reviewsQuery.data ?? []).filter((review) =>
+    ["maldives", "kashmir"].includes(review.destination),
+  );
+  const honeymoonPackages = packagesQuery.data ?? [];
+  const destinations = destinationsQuery.data ?? [];
+  const honeymoonDestinations = destinations.filter(({ slug }) =>
+    ["maldives", "bali", "kashmir", "switzerland"].includes(slug),
+  );
+  const enquiryForm = useEnquiryFormSetting("Honeymoon");
   const {
     open: enquiryOpen,
     openManually,
     onOpenChange,
-  } = useSessionEnquiryDialog("dp:experience:honeymoon:enquiry-opened");
+  } = useSessionEnquiryDialog("dp:experience:honeymoon:enquiry-opened", {
+    enabled: enquiryForm.data?.popupEnabled ?? true,
+  });
 
   return (
     <>
@@ -208,6 +223,7 @@ function HoneymoonExperience() {
               Explore all destinations <ArrowUpRight className="h-4 w-4" />
             </Link>
           </div>
+          <DestinationQueryNotice query={destinationsQuery} className="mb-5" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:grid-rows-[230px_230px]">
             {honeymoonDestinations.map((destination, index) => (
               <Link
@@ -217,7 +233,7 @@ function HoneymoonExperience() {
                 className={`group relative min-h-64 overflow-hidden rounded-[1.75rem] bg-ink text-ink-foreground ${index === 0 ? "lg:col-span-2 lg:row-span-2 lg:min-h-0" : ""} ${index === 3 ? "sm:col-span-2 lg:col-span-1" : ""}`}
               >
                 <R2Image
-                  src={img[destination.image]}
+                  src={destination.image}
                   alt={destination.name}
                   loading="lazy"
                   className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
@@ -264,6 +280,12 @@ function HoneymoonExperience() {
           {honeymoonPackages.map((travelPackage) => (
             <PackageCard key={travelPackage.slug} p={travelPackage} />
           ))}
+          <PackageQueryNotice query={packagesQuery} />
+          {packagesQuery.isSuccess && honeymoonPackages.length === 0 && (
+            <p className="text-sm text-muted-foreground" role="status">
+              No published honeymoon packages are available right now.
+            </p>
+          )}
         </div>
       </section>
 
@@ -429,10 +451,14 @@ function HoneymoonExperience() {
             Read all traveller stories <ArrowUpRight className="h-4 w-4" />
           </Link>
         </div>
-        <p className="mb-7 max-w-3xl rounded-xl border border-border bg-secondary/45 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-          These are sample stories from the site’s existing data, not verified endorsements. They
-          are shown here as examples and should be replaced with approved customer reviews.
-        </p>
+        <ReviewQueryNotice query={reviewsQuery} className="mb-7" />
+        {reviewsQuery.isSuccess &&
+          reviewsQuery.data.length > 0 &&
+          honeymoonStories.length === 0 && (
+            <p className="mb-7 text-sm text-muted-foreground" role="status">
+              No published honeymoon traveller stories are available right now.
+            </p>
+          )}
         <div className="grid gap-6 md:grid-cols-2">
           {honeymoonStories.map((review) => (
             <ReviewCard key={review.id} review={review} />
@@ -503,8 +529,8 @@ function HoneymoonExperience() {
       <EnquiryDialog
         open={enquiryOpen}
         onOpenChange={onOpenChange}
-        title="Plan a honeymoon that feels like you"
-        description="Share a few preferences to start imagining your trip. This is a demo form; your information is not sent or saved."
+        title={configuredCopy(enquiryForm.data?.popupHeading, POPUP_TITLE)}
+        description={configuredCopy(enquiryForm.data?.popupDescription, POPUP_DESCRIPTION)}
       >
         <HoneymoonEnquiryForm />
       </EnquiryDialog>

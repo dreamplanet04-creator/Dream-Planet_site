@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
-import { AlertCircle } from "lucide-react";
-import { destinations } from "@/lib/data";
+import { useDestinations } from "@/lib/api/queries";
+import { DestinationSelect } from "@/components/site/DestinationSelect";
+import {
+  ExperienceEnquiryForm,
+  experienceFieldClass as fieldClass,
+  experienceLabelClass as labelClass,
+} from "@/components/site/ExperienceEnquiryForm";
 
-const fieldClass =
-  "mt-1.5 w-full rounded-xl border border-input bg-card px-4 py-3 text-sm text-foreground outline-hidden transition placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/25";
-const labelClass = "block text-xs font-semibold uppercase tracking-wider text-muted-foreground";
 const events = [
   "Meeting",
   "Conference",
@@ -16,18 +17,11 @@ const events = [
 ];
 
 export function CorporateEnquiryForm() {
-  const [previewSubmitted, setPreviewSubmitted] = useState(false);
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    if (!form.reportValidity()) return;
-
-    setPreviewSubmitted(true);
-  }
+  const destinationsQuery = useDestinations();
+  const destinations = destinationsQuery.data ?? [];
 
   return (
-    <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+    <ExperienceEnquiryForm type="Corporate" context={{ destinations }}>
       <label className={labelClass}>
         Contact person name
         <input
@@ -83,19 +77,15 @@ export function CorporateEnquiryForm() {
           ))}
         </select>
       </label>
-      <label className={labelClass}>
-        Destination
-        <select name="destination" defaultValue="" className={fieldClass} required>
-          <option value="" disabled>
-            Select a destination
-          </option>
-          {destinations.map((destination) => (
-            <option key={destination.slug} value={destination.name}>
-              {destination.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <DestinationSelect
+        query={destinationsQuery}
+        label="Destination"
+        labelClassName={labelClass}
+        selectClassName={fieldClass}
+        noticeClassName="mt-2 normal-case tracking-normal"
+        placeholderOption={{ label: "Select a destination", disabled: true }}
+        required
+      />
       <label className={labelClass}>
         Travel month
         <input name="travelMonth" type="month" className={fieldClass} required />
@@ -157,23 +147,6 @@ export function CorporateEnquiryForm() {
           placeholder="Anything else we should know?"
         />
       </label>
-
-      {previewSubmitted && (
-        <p
-          role="status"
-          className="flex gap-2 rounded-xl bg-accent/50 p-4 text-sm text-foreground sm:col-span-2"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-          Demo only: this enquiry has not been sent or saved. The enquiry service is not connected
-          yet.
-        </p>
-      )}
-      <button
-        type="submit"
-        className="rounded-full bg-primary px-6 py-3.5 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/25 transition-transform hover:-translate-y-0.5 sm:col-span-2"
-      >
-        Preview enquiry
-      </button>
-    </form>
+    </ExperienceEnquiryForm>
   );
 }

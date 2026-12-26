@@ -91,8 +91,17 @@ const imageKeyByLocalUrl = new Map<string, ImgKey>(
 );
 const r2PublicBaseUrl = import.meta.env["VITE_R2_PUBLIC_BASE_URL"]?.trim().replace(/\/+$/, "");
 
+export function getImageKey(source: string): ImgKey | undefined {
+  if (Object.hasOwn(img, source)) return source as ImgKey;
+  return imageKeyByLocalUrl.get(source);
+}
+
+export function getLocalImage(key: string): string | undefined {
+  return Object.hasOwn(img, key) ? img[key as ImgKey] : undefined;
+}
+
 export function getImageSource(localUrl: string): string {
-  const imageKey = imageKeyByLocalUrl.get(localUrl);
+  const imageKey = getImageKey(localUrl);
   if (!r2PublicBaseUrl || !imageKey) return localUrl;
 
   return `${r2PublicBaseUrl}/${r2ObjectKeys[imageKey]}`;

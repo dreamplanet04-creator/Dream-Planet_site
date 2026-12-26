@@ -12,29 +12,23 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { useSessionEnquiryDialog } from "@/hooks/useSessionEnquiryDialog";
-import { destinations, packages } from "@/lib/data";
+import {
+  useDestinations,
+  useEnquiryFormSetting,
+  usePackages,
+  usePublishedReviews,
+} from "@/lib/api/queries";
+import { configuredCopy } from "@/lib/enquiry-forms";
+import { DestinationQueryNotice } from "@/components/site/DestinationQueryNotice";
+import { PackageQueryNotice } from "@/components/site/PackageQueryNotice";
+import { ReviewQueryNotice } from "@/components/site/ReviewQueryNotice";
 import { img } from "@/lib/images";
-import { seedReviews } from "@/lib/reviews";
-
-const luxuryPackages = packages.filter((travelPackage) => travelPackage.category === "Luxury");
-const luxuryDestinations = ["maldives", "switzerland"]
-  .map((slug) => destinations.find((destination) => destination.slug === slug))
-  .filter((destination) => destination !== undefined);
-const luxuryStories = seedReviews.filter((review) =>
-  ["maldives", "switzerland"].includes(review.destination),
-);
-const luxuryHighlights = luxuryPackages.flatMap((travelPackage) =>
-  travelPackage.highlights.map((highlight) => ({
-    title: highlight,
-    packageTitle: travelPackage.title,
-  })),
-);
 
 const faqs = [
   {
     question: "Which luxury packages are currently listed?",
     answer:
-      "The existing collection includes Maldives Overwater Retreat and Swiss Alpine Romance. Review each package page for its itinerary, listed inclusions and exclusions.",
+      "Browse the published luxury packages below and review each package page for its itinerary, listed inclusions and exclusions.",
   },
   {
     question: "Can I request a particular travel style or accommodation?",
@@ -49,7 +43,7 @@ const faqs = [
   {
     question: "Does this form make a booking or send my details?",
     answer:
-      "No. This is a demo form only. It does not send or save your information and does not create a reservation.",
+      "It sends your details to our planning team so they can follow up with options. It does not create a reservation.",
   },
 ];
 
@@ -74,12 +68,36 @@ export const Route = createFileRoute("/experiences/luxury")({
   component: LuxuryExperience,
 });
 
+const POPUP_TITLE = "Plan a luxury getaway";
+const POPUP_DESCRIPTION =
+  "Share your travel preferences and the details that matter most; a planner will get back to you.";
+
 function LuxuryExperience() {
+  const destinationsQuery = useDestinations();
+  const packagesQuery = usePackages({ category: "Luxury" });
+  const reviewsQuery = usePublishedReviews();
+  const luxuryStories = (reviewsQuery.data ?? []).filter((review) =>
+    ["maldives", "switzerland"].includes(review.destination),
+  );
+  const luxuryPackages = packagesQuery.data ?? [];
+  const luxuryHighlights = luxuryPackages.flatMap((travelPackage) =>
+    travelPackage.highlights.map((highlight) => ({
+      title: highlight,
+      packageTitle: travelPackage.title,
+    })),
+  );
+  const destinations = destinationsQuery.data ?? [];
+  const luxuryDestinations = destinations.filter(({ slug }) =>
+    ["maldives", "switzerland"].includes(slug),
+  );
+  const enquiryForm = useEnquiryFormSetting("Luxury");
   const {
     open: enquiryOpen,
     openManually,
     onOpenChange,
-  } = useSessionEnquiryDialog("dp:experience:luxury:enquiry-opened");
+  } = useSessionEnquiryDialog("dp:experience:luxury:enquiry-opened", {
+    enabled: enquiryForm.data?.popupEnabled ?? true,
+  });
 
   return (
     <>
@@ -169,6 +187,7 @@ function LuxuryExperience() {
               View all destinations <ArrowUpRight className="h-4 w-4" />
             </Link>
           </div>
+          <DestinationQueryNotice query={destinationsQuery} className="mb-5" />
           <div className="grid gap-5 md:grid-cols-2">
             {luxuryDestinations.map((destination, index) => (
               <Link
@@ -178,7 +197,7 @@ function LuxuryExperience() {
                 className={`group relative min-h-[390px] overflow-hidden rounded-[2rem] bg-ink text-ink-foreground md:min-h-[520px] ${index === 0 ? "md:mt-12" : ""}`}
               >
                 <R2Image
-                  src={img[destination.image]}
+                  src={destination.image}
                   alt={destination.name}
                   loading="lazy"
                   className="absolute inset-0 h-full w-full object-cover transition-transform duration-1000 group-hover:scale-105"
@@ -210,18 +229,24 @@ function LuxuryExperience() {
               Carefully considered routes
             </p>
             <h2 className="mt-4 max-w-lg font-display text-4xl font-light leading-tight sm:text-5xl">
-              Two journeys already in the collection.
+              Published luxury journeys.
             </h2>
           </div>
           <p className="max-w-2xl leading-relaxed text-muted-foreground md:justify-self-end">
-            Explore the existing Maldives and Swiss packages. Check their itinerary, inclusions,
-            exclusions and price notes to understand exactly what each one describes.
+            Explore published luxury packages. Check their itinerary, inclusions, exclusions and
+            price notes to understand exactly what each one describes.
           </p>
         </div>
         <div className="mt-12 grid gap-8 md:grid-cols-2">
           {luxuryPackages.map((travelPackage) => (
             <PackageCard key={travelPackage.slug} p={travelPackage} />
           ))}
+          <PackageQueryNotice query={packagesQuery} />
+          {packagesQuery.isSuccess && luxuryPackages.length === 0 && (
+            <p className="text-sm text-muted-foreground" role="status">
+              No published luxury packages are available right now.
+            </p>
+          )}
         </div>
       </section>
 
@@ -352,10 +377,12 @@ function LuxuryExperience() {
             Read all traveller stories <ArrowUpRight className="h-4 w-4" />
           </Link>
         </div>
-        <p className="mb-7 max-w-3xl rounded-xl border border-border bg-secondary/40 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-          These are sample stories from existing site data, not verified endorsements. They are
-          shown as examples and should be replaced with approved customer reviews.
-        </p>
+        <ReviewQueryNotice query={reviewsQuery} className="mb-7" />
+        {reviewsQuery.isSuccess && reviewsQuery.data.length > 0 && luxuryStories.length === 0 && (
+          <p className="mb-7 text-sm text-muted-foreground" role="status">
+            No published luxury traveller stories are available right now.
+          </p>
+        )}
         <div className="grid gap-6 md:grid-cols-2">
           {luxuryStories.map((review) => (
             <ReviewCard key={review.id} review={review} />
@@ -406,7 +433,7 @@ function LuxuryExperience() {
               Tell us what a getaway means to you.
             </h2>
             <p className="mt-5 max-w-2xl text-ink-foreground/70">
-              This is a demo enquiry; your information will not be sent or saved.
+              Share your travel style and preferences; a planner will follow up with options.
             </p>
           </div>
           <button
@@ -422,8 +449,8 @@ function LuxuryExperience() {
       <EnquiryDialog
         open={enquiryOpen}
         onOpenChange={onOpenChange}
-        title="Plan a luxury getaway"
-        description="Share your travel preferences and the details that matter most. This demo form does not submit or save your information."
+        title={configuredCopy(enquiryForm.data?.popupHeading, POPUP_TITLE)}
+        description={configuredCopy(enquiryForm.data?.popupDescription, POPUP_DESCRIPTION)}
       >
         <LuxuryEnquiryForm />
       </EnquiryDialog>
