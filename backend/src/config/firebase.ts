@@ -6,6 +6,7 @@ import {
   getApp,
   getApps,
   initializeApp,
+  applicationDefault,
   type Credential,
   type ServiceAccount,
 } from "firebase-admin/app";
@@ -17,6 +18,7 @@ const projectId = process.env.FIREBASE_PROJECT_ID;
 const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
 const isProduction =
   process.env.NODE_ENV === "production" ||
+  Boolean(process.env.K_SERVICE) ||
   process.env.RENDER === "true" ||
   Boolean(process.env.RENDER_SERVICE_ID);
 const credentialPath = isProduction
@@ -58,11 +60,11 @@ if (serviceAccountJson) {
   credential = cert(serviceAccount);
 } else if (credentialPath) {
   credential = cert(credentialPath);
+} else if (isProduction) {
+  credential = applicationDefault();
 } else {
   throw new Error(
-    isProduction
-      ? "Firebase credentials are missing. Set FIREBASE_SERVICE_ACCOUNT_JSON for production; FIREBASE_SERVICE_ACCOUNT_PATH or GOOGLE_APPLICATION_CREDENTIALS are only supported for local development."
-      : "Firebase credentials are missing. Set FIREBASE_SERVICE_ACCOUNT_JSON, FIREBASE_SERVICE_ACCOUNT_PATH, or GOOGLE_APPLICATION_CREDENTIALS.",
+    "Firebase credentials are missing. Set FIREBASE_SERVICE_ACCOUNT_JSON, FIREBASE_SERVICE_ACCOUNT_PATH, or GOOGLE_APPLICATION_CREDENTIALS.",
   );
 }
 

@@ -12,9 +12,12 @@ const app = createApp({
     return { uid: decoded.uid, email: decoded.email ?? null };
   },
   r2PublicBaseUrl: env.r2PublicBaseUrl,
-  mediaStorage: createR2MediaStorage(r2Client, r2BucketName),
+  mediaStorage:
+    r2Client && r2BucketName
+      ? createR2MediaStorage(r2Client, r2BucketName)
+      : null,
 });
 
-app.listen(env.port, () => {
+app.listen(env.port, "0.0.0.0", () => {
   console.log(`API server listening on port ${env.port}`);
 });

@@ -15,7 +15,15 @@ const missingVariables = Object.entries(requiredEnvironmentVariables)
   .filter(([, value]) => !value?.trim())
   .map(([name]) => name);
 
-if (missingVariables.length > 0) {
+const isR2Configured = [
+  requiredEnvironmentVariables.R2_ACCOUNT_ID,
+  requiredEnvironmentVariables.R2_ACCESS_KEY_ID,
+  requiredEnvironmentVariables.R2_SECRET_ACCESS_KEY,
+  requiredEnvironmentVariables.R2_BUCKET_NAME,
+  requiredEnvironmentVariables.R2_ENDPOINT,
+].some((value) => Boolean(value));
+
+if (isR2Configured && missingVariables.length > 0) {
   throw new Error(
     `Missing required Cloudflare R2 environment variable(s): ${missingVariables.join(", ")}`,
   );
@@ -30,19 +38,31 @@ const {
   R2_REGION: r2Region,
 } = requiredEnvironmentVariables;
 
-const endpoint = r2Endpoint!;
-const region = r2Region!;
+export const r2Client = !isR2Configured
+  ? null
+  : new S3Client({
+      endpoint: r2Endpoint!,
+      region: r2Region!,
+      credentials: {
+        accessKeyId: accessKeyId!,
+        secretAccessKey: secretAccessKey!,
+      },
+      forcePathStyle: true,
+    });
 
-export const r2Client = new S3Client({
-  endpoint,
-  region,
-  credentials: {
-    accessKeyId: accessKeyId!,
-    secretAccessKey: secretAccessKey!,
-  },
-  forcePathStyle: true,
-});
-
-export const r2BucketName = r2Bucket!;
-export const R2_BUCKET_NAME = r2Bucket!;
+export const r2BucketName = !isR2Configured ? null : r2Bucket!;
+export const R2_BUCKET_NAME = r2BucketName;
 export const bucketName = r2BucketName;
+
+export function requireR2Configuration(): {
+  client: S3Client;
+  bucket: string;
+} {
+  if (!r2Client || !r2BucketName) {
+    throw new Error(
+      "Cloudflare R2 is not configured. Set all required R2 environment variables.",
+    );
+  }
+
+  return { client: r2Client, bucket: r2BucketName };
+}

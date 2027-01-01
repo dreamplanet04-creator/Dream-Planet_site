@@ -7,7 +7,7 @@ import { PutObjectCommand } from "@aws-sdk/client-s3";
 
 import { db } from "../config/firebase.js";
 import { websiteRoot } from "../config/paths.js";
-import { r2BucketName, r2Client } from "../config/r2.js";
+import { requireR2Configuration } from "../config/r2.js";
 
 type MediaDocument = {
   key: string;
@@ -17,6 +17,7 @@ type MediaDocument = {
 
 const args = process.argv.slice(2);
 const apply = args.length === 1 && args[0] === "--apply";
+const { bucket: r2BucketName, client: r2Client } = requireR2Configuration();
 
 if (args.length > 0 && !apply) {
   console.error("Unknown argument(s). Usage: npm run media:upload [-- --apply]");
