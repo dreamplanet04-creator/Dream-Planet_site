@@ -1,0 +1,35 @@
+substitutions:
+  _VITE_API_BASE_URL: "https://dream-planet-backend-415920713234.asia-south1.run.app/api"
+
+steps:
+  - id: Build Website image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --build-arg
+      - VITE_API_BASE_URL=${_VITE_API_BASE_URL}
+      - --tag
+      - asia-south1-docker.pkg.dev/dream-planet-6d8c4/cloud-run-source-deploy/dream-planet-website:$SHORT_SHA
+      - .
+
+  - id: Push Website image to Artifact Registry
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - asia-south1-docker.pkg.dev/dream-planet-6d8c4/cloud-run-source-deploy/dream-planet-website:$SHORT_SHA
+
+  - id: Deploy Website to Cloud Run
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - dream-planet-website
+      - --image
+      - asia-south1-docker.pkg.dev/dream-planet-6d8c4/cloud-run-source-deploy/dream-planet-website:$SHORT_SHA
+      - --region
+      - asia-south1
+      - --project
+      - dream-planet-6d8c4
+      - --platform
+      - managed
